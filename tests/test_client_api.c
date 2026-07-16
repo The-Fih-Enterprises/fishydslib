@@ -142,6 +142,7 @@ static void test_client_symbol_surface(void) {
     TEST_ASSERT((&dc_client_interaction_callback_json) != NULL, "symbol dc_client_interaction_callback_json");
     TEST_ASSERT((&dc_client_interaction_create_followup_message) != NULL, "symbol dc_client_interaction_create_followup_message");
     TEST_ASSERT((&dc_client_interaction_create_followup_message_json) != NULL, "symbol dc_client_interaction_create_followup_message_json");
+    TEST_ASSERT((&dc_client_interaction_create_followup_message_multipart) != NULL, "symbol dc_client_interaction_create_followup_message_multipart");
     TEST_ASSERT((&dc_client_interaction_defer_message) != NULL, "symbol dc_client_interaction_defer_message");
     TEST_ASSERT((&dc_client_interaction_defer_update) != NULL, "symbol dc_client_interaction_defer_update");
     TEST_ASSERT((&dc_client_interaction_delete_followup_message) != NULL, "symbol dc_client_interaction_delete_followup_message");
@@ -150,6 +151,7 @@ static void test_client_symbol_surface(void) {
     TEST_ASSERT((&dc_client_interaction_edit_followup_message_json) != NULL, "symbol dc_client_interaction_edit_followup_message_json");
     TEST_ASSERT((&dc_client_interaction_edit_original_response) != NULL, "symbol dc_client_interaction_edit_original_response");
     TEST_ASSERT((&dc_client_interaction_edit_original_response_json) != NULL, "symbol dc_client_interaction_edit_original_response_json");
+    TEST_ASSERT((&dc_client_interaction_edit_original_response_multipart) != NULL, "symbol dc_client_interaction_edit_original_response_multipart");
     TEST_ASSERT((&dc_client_interaction_get_followup_message_json) != NULL, "symbol dc_client_interaction_get_followup_message_json");
     TEST_ASSERT((&dc_client_interaction_get_original_response_json) != NULL, "symbol dc_client_interaction_get_original_response_json");
     TEST_ASSERT((&dc_client_interaction_respond_message) != NULL, "symbol dc_client_interaction_respond_message");
@@ -483,9 +485,11 @@ static void test_client_null_guard_coverage(void) {
     TEST_ASSERT_EQ(DC_ERROR_NULL_POINTER, dc_client_interaction_respond_message(NULL, (dc_snowflake_t)0, NULL, NULL, 0), "dc_client_interaction_respond_message null client");
     TEST_ASSERT_EQ(DC_ERROR_NULL_POINTER, dc_client_interaction_get_original_response_json(NULL, (dc_snowflake_t)0, NULL, (dc_snowflake_t)0, NULL), "dc_client_interaction_get_original_response_json null client");
     TEST_ASSERT_EQ(DC_ERROR_NULL_POINTER, dc_client_interaction_edit_original_response_json(NULL, (dc_snowflake_t)0, NULL, NULL), "dc_client_interaction_edit_original_response_json null client");
+    TEST_ASSERT_EQ(DC_ERROR_NULL_POINTER, dc_client_interaction_edit_original_response_multipart(NULL, (dc_snowflake_t)0, NULL, NULL, NULL, (size_t)0, NULL, NULL), "dc_client_interaction_edit_original_response_multipart null client");
     TEST_ASSERT_EQ(DC_ERROR_NULL_POINTER, dc_client_interaction_edit_original_response(NULL, (dc_snowflake_t)0, NULL, NULL), "dc_client_interaction_edit_original_response null client");
     TEST_ASSERT_EQ(DC_ERROR_NULL_POINTER, dc_client_interaction_delete_original_response(NULL, (dc_snowflake_t)0, NULL), "dc_client_interaction_delete_original_response null client");
     TEST_ASSERT_EQ(DC_ERROR_NULL_POINTER, dc_client_interaction_create_followup_message_json(NULL, (dc_snowflake_t)0, NULL, NULL, NULL), "dc_client_interaction_create_followup_message_json null client");
+    TEST_ASSERT_EQ(DC_ERROR_NULL_POINTER, dc_client_interaction_create_followup_message_multipart(NULL, (dc_snowflake_t)0, NULL, NULL, NULL, (size_t)0, NULL, NULL, NULL), "dc_client_interaction_create_followup_message_multipart null client");
     TEST_ASSERT_EQ(DC_ERROR_NULL_POINTER, dc_client_interaction_create_followup_message(NULL, (dc_snowflake_t)0, NULL, NULL, 0, NULL), "dc_client_interaction_create_followup_message null client");
     TEST_ASSERT_EQ(DC_ERROR_NULL_POINTER, dc_client_interaction_get_followup_message_json(NULL, (dc_snowflake_t)0, NULL, (dc_snowflake_t)0, (dc_snowflake_t)0, NULL), "dc_client_interaction_get_followup_message_json null client");
     TEST_ASSERT_EQ(DC_ERROR_NULL_POINTER, dc_client_interaction_edit_followup_message_json(NULL, (dc_snowflake_t)0, NULL, (dc_snowflake_t)0, NULL), "dc_client_interaction_edit_followup_message_json null client");

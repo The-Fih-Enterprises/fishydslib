@@ -37,6 +37,23 @@ const char* dc_status_string(dc_status_t status) {
     }
 }
 
+const char* dc_status_string_json(long json_status) {
+    switch (json_status) {
+        case 0:                         return "General error";
+        case 10001:                     return "Unknown account";
+        case 10002:                     return "Unknown application";
+        case 10003:                     return "Unknown channel";
+        case 10062:                     return "Unknown interaction";
+        case 40001:                     return "Unauthorized";
+        case 40060:                     return "Interaction already acknowledged";
+        case 50001:                     return "Missing access";
+        case 50013:                     return "Missing permissions";
+        case 50035:                     return "Invalid form body";
+        default:                        return "Unknown Discord JSON error";
+    }
+}
+
+
 int dc_status_is_recoverable(dc_status_t status) {
     switch (status) {
         case DC_ERROR_NETWORK:
@@ -82,5 +99,33 @@ dc_status_t dc_status_from_http(long http_status) {
                 return DC_ERROR_SERVER;
             }
             return DC_ERROR_HTTP;
+    }
+}
+
+
+dc_status_t dc_status_from_json(long json_status) {
+    switch (json_status) {
+        case 0:
+            return DC_ERROR_JSON;
+        case 10001:
+        case 10002:
+        case 10003:
+        case 10062:
+            return DC_ERROR_NOT_FOUND;
+        case 40001:
+            return DC_ERROR_UNAUTHORIZED;
+        case 50001:
+        case 50013:
+            return DC_ERROR_FORBIDDEN;
+        case 40060:
+            return DC_ERROR_CONFLICT;
+        case 50035:
+            return DC_ERROR_INVALID_FORMAT;
+        default:
+            if (json_status >= 10000 && json_status <= 19999) return DC_ERROR_NOT_FOUND;
+            if (json_status >= 20000 && json_status <= 29999) return DC_ERROR_FORBIDDEN;
+            if (json_status >= 30000 && json_status <= 39999) return DC_ERROR_CONFLICT;
+            if (json_status >= 40000 && json_status <= 59999) return DC_ERROR_BAD_REQUEST;
+            return DC_ERROR_JSON;
     }
 }

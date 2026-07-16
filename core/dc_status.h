@@ -98,6 +98,20 @@ int dc_status_is_recoverable(dc_status_t status);
  */
 dc_status_t dc_status_from_http(long http_status);
 
+/**
+ * @brief Convert a Discord JSON error code to human-readable text
+ * @param json_status Discord JSON error code
+ * @return String representation of the Discord JSON error code
+ */
+const char* dc_status_string_json(long json_status);
+
+/**
+ * @brief Map a Discord JSON error code to dc_status_t
+ * @param json_status Discord JSON error code
+ * @return Mapped dc_status_t
+ */
+dc_status_t dc_status_from_json(long json_status);
+
 #ifdef __cplusplus
 }
 #endif

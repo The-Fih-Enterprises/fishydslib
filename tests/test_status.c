@@ -36,6 +36,25 @@ void test_status_from_http(void) {
     TEST_ASSERT_EQ(DC_ERROR_SERVER, dc_status_from_http(500), "HTTP 500 server error");
 }
 
+void test_status_from_json(void) {
+    TEST_ASSERT_STR_EQ("Unknown interaction", dc_status_string_json(10062),
+                       "Discord JSON error string");
+    TEST_ASSERT_STR_EQ("Unknown Discord JSON error", dc_status_string_json(123456),
+                       "Unknown Discord JSON error string");
+    TEST_ASSERT_EQ(DC_ERROR_JSON, dc_status_from_json(0),
+                   "Discord JSON code 0 maps to JSON error");
+    TEST_ASSERT_EQ(DC_ERROR_NOT_FOUND, dc_status_from_json(10003),
+                   "Discord unknown channel maps to not found");
+    TEST_ASSERT_EQ(DC_ERROR_UNAUTHORIZED, dc_status_from_json(40001),
+                   "Discord unauthorized maps to unauthorized");
+    TEST_ASSERT_EQ(DC_ERROR_CONFLICT, dc_status_from_json(40060),
+                   "Discord interaction acknowledged maps to conflict");
+    TEST_ASSERT_EQ(DC_ERROR_FORBIDDEN, dc_status_from_json(50013),
+                   "Discord missing permissions maps to forbidden");
+    TEST_ASSERT_EQ(DC_ERROR_INVALID_FORMAT, dc_status_from_json(50035),
+                   "Discord invalid form body maps to invalid format");
+}
+
 void test_result_macros(void) {
     DC_RESULT(int) result = DC_OK_RESULT(42);
     TEST_ASSERT(DC_IS_OK(result), "DC_IS_OK works");
@@ -57,6 +76,7 @@ int test_status_main(void) {
     test_status_string();
     test_status_recoverable();
     test_status_from_http();
+    test_status_from_json();
     test_result_macros();
     
     TEST_SUITE_END("Status Tests");

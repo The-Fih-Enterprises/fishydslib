@@ -1570,6 +1570,27 @@ dc_status_t dc_client_interaction_edit_original_response_json(dc_client_t* clien
                                                               const char* json_body);
 
 /**
+ * @brief Edit the original interaction response using multipart/form-data with one uploaded file
+ * @param client Discord client
+ * @param application_id Application ID
+ * @param interaction_token Interaction token
+ * @param payload_json JSON body for multipart `payload_json`
+ * @param file_data File contents to upload
+ * @param file_size File size in bytes
+ * @param filename Uploaded filename
+ * @param content_type Optional uploaded content type
+ * @return DC_OK on success, error code on failure
+ */
+dc_status_t dc_client_interaction_edit_original_response_multipart(dc_client_t* client,
+                                                                   dc_snowflake_t application_id,
+                                                                   const char* interaction_token,
+                                                                   const char* payload_json,
+                                                                   const void* file_data,
+                                                                   size_t file_size,
+                                                                   const char* filename,
+                                                                   const char* content_type);
+
+/**
  * @brief Edit the original interaction response
  * @param client Discord client
  * @param application_id Application ID
@@ -1607,6 +1628,29 @@ dc_status_t dc_client_interaction_create_followup_message_json(dc_client_t* clie
                                                                const char* interaction_token,
                                                                const char* json_body,
                                                                dc_snowflake_t* message_id);
+
+/**
+ * @brief Create a followup message for an interaction using multipart/form-data with one uploaded file
+ * @param client Discord client
+ * @param application_id Application ID
+ * @param interaction_token Interaction token
+ * @param payload_json JSON body for multipart `payload_json`
+ * @param file_data File contents to upload
+ * @param file_size File size in bytes
+ * @param filename Uploaded filename
+ * @param content_type Optional uploaded content type
+ * @param message_id Optional output for created followup message ID
+ * @return DC_OK on success, error code on failure
+ */
+dc_status_t dc_client_interaction_create_followup_message_multipart(dc_client_t* client,
+                                                                    dc_snowflake_t application_id,
+                                                                    const char* interaction_token,
+                                                                    const char* payload_json,
+                                                                    const void* file_data,
+                                                                    size_t file_size,
+                                                                    const char* filename,
+                                                                    const char* content_type,
+                                                                    dc_snowflake_t* message_id);
 
 /**
  * @brief Create a followup message for an interaction

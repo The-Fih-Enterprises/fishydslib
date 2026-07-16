@@ -424,6 +424,78 @@ cleanup:
     return st;
 }
 
+static dc_status_t dc_client_execute_multipart_request(dc_client_t* client,
+                                                       dc_http_method_t method,
+                                                       const char* path,
+                                                       const char* payload_json,
+                                                       const void* file_data,
+                                                       size_t file_size,
+                                                       const char* filename,
+                                                       const char* content_type,
+                                                       int is_interaction,
+                                                       dc_rest_response_t* out_resp) {
+    if (!client || !client->rest || !path || !payload_json || !file_data || !filename || !out_resp) {
+        return DC_ERROR_NULL_POINTER;
+    }
+    if (path[0] == '\0' || payload_json[0] == '\0' || filename[0] == '\0' || file_size == 0u) {
+        return DC_ERROR_INVALID_PARAM;
+    }
+
+    dc_multipart_t mp;
+    dc_string_t multipart_content_type;
+    dc_rest_request_t req;
+    dc_status_t st;
+    int mp_inited = 0;
+    int ct_inited = 0;
+    int req_inited = 0;
+
+    st = dc_multipart_init(&mp);
+    if (st != DC_OK) goto cleanup_multipart_request;
+    mp_inited = 1;
+
+    st = dc_multipart_add_payload_json(&mp, payload_json);
+    if (st != DC_OK) goto cleanup_multipart_request;
+    st = dc_multipart_add_file(&mp, filename, file_data, file_size, content_type, NULL);
+    if (st != DC_OK) goto cleanup_multipart_request;
+    st = dc_multipart_finish(&mp);
+    if (st != DC_OK) goto cleanup_multipart_request;
+
+    st = dc_string_init(&multipart_content_type);
+    if (st != DC_OK) goto cleanup_multipart_request;
+    ct_inited = 1;
+    st = dc_multipart_get_content_type(&mp, &multipart_content_type);
+    if (st != DC_OK) goto cleanup_multipart_request;
+
+    st = dc_rest_request_init(&req);
+    if (st != DC_OK) goto cleanup_multipart_request;
+    req_inited = 1;
+
+    st = dc_rest_request_set_method(&req, method);
+    if (st != DC_OK) goto cleanup_multipart_request;
+    st = dc_rest_request_set_path(&req, path);
+    if (st != DC_OK) goto cleanup_multipart_request;
+    st = dc_rest_request_set_body_buffer(&req, dc_string_cstr(&mp.body), dc_string_length(&mp.body));
+    if (st != DC_OK) goto cleanup_multipart_request;
+    st = dc_rest_request_add_header(&req, "Content-Type", dc_string_cstr(&multipart_content_type));
+    if (st != DC_OK) goto cleanup_multipart_request;
+    if (is_interaction) {
+        st = dc_rest_request_set_interaction(&req, 1);
+        if (st != DC_OK) goto cleanup_multipart_request;
+    }
+
+    st = dc_rest_execute(client->rest, &req, out_resp);
+    if (st != DC_OK) goto cleanup_multipart_request;
+    if (out_resp->http.status_code < 200 || out_resp->http.status_code >= 300) {
+        st = dc_status_from_http(out_resp->http.status_code);
+    }
+
+cleanup_multipart_request:
+    if (req_inited) dc_rest_request_free(&req);
+    if (ct_inited) dc_string_free(&multipart_content_type);
+    if (mp_inited) dc_multipart_free(&mp);
+    return st;
+}
+
 static dc_status_t dc_client_response_body_to_json_out(const dc_rest_response_t* resp, dc_string_t* out_json) {
     if (!resp || !out_json) return DC_ERROR_NULL_POINTER;
     return dc_string_set_cstr(out_json, dc_string_cstr(&resp->http.body));
@@ -6266,6 +6338,44 @@ dc_status_t dc_client_interaction_edit_original_response_json(dc_client_t* clien
     return st;
 }
 
+dc_status_t dc_client_interaction_edit_original_response_multipart(dc_client_t* client,
+                                                                   dc_snowflake_t application_id,
+                                                                   const char* interaction_token,
+                                                                   const char* payload_json,
+                                                                   const void* file_data,
+                                                                   size_t file_size,
+                                                                   const char* filename,
+                                                                   const char* content_type) {
+    if (!client || !client->rest || !payload_json || !file_data || !filename) return DC_ERROR_NULL_POINTER;
+    if (!dc_snowflake_is_valid(application_id)) return DC_ERROR_INVALID_PARAM;
+    if (!interaction_token || interaction_token[0] == '\0') return DC_ERROR_INVALID_PARAM;
+    if (payload_json[0] == '\0' || filename[0] == '\0' || file_size == 0u) return DC_ERROR_INVALID_PARAM;
+
+    char app_buf[32];
+    dc_status_t st = dc_snowflake_to_cstr(application_id, app_buf, sizeof(app_buf));
+    if (st != DC_OK) return st;
+
+    dc_string_t path;
+    dc_rest_response_t resp;
+    st = dc_string_init(&path);
+    if (st != DC_OK) return st;
+    st = dc_rest_response_init(&resp);
+    if (st != DC_OK) {
+        dc_string_free(&path);
+        return st;
+    }
+
+    st = dc_string_printf(&path, "/webhooks/%s/%s/messages/@original", app_buf, interaction_token);
+    if (st == DC_OK) {
+        st = dc_client_execute_multipart_request(client, DC_HTTP_PATCH, dc_string_cstr(&path), payload_json,
+                                                 file_data, file_size, filename, content_type, 1, &resp);
+    }
+
+    dc_rest_response_free(&resp);
+    dc_string_free(&path);
+    return st;
+}
+
 dc_status_t dc_client_interaction_edit_original_response(dc_client_t* client,
                                                          dc_snowflake_t application_id,
                                                          const char* interaction_token,
@@ -6344,6 +6454,49 @@ dc_status_t dc_client_interaction_create_followup_message_json(dc_client_t* clie
     if (st == DC_OK) {
         st = dc_client_interaction_webhook_request(client, DC_HTTP_POST, dc_string_cstr(&path), json_body,
                                                    &resp);
+    }
+    if (st == DC_OK && message_id) {
+        st = dc_client_parse_message_id(dc_string_cstr(&resp.http.body),
+                                        dc_string_length(&resp.http.body), message_id);
+    }
+
+    dc_rest_response_free(&resp);
+    dc_string_free(&path);
+    return st;
+}
+
+dc_status_t dc_client_interaction_create_followup_message_multipart(dc_client_t* client,
+                                                                    dc_snowflake_t application_id,
+                                                                    const char* interaction_token,
+                                                                    const char* payload_json,
+                                                                    const void* file_data,
+                                                                    size_t file_size,
+                                                                    const char* filename,
+                                                                    const char* content_type,
+                                                                    dc_snowflake_t* message_id) {
+    if (!client || !client->rest || !payload_json || !file_data || !filename) return DC_ERROR_NULL_POINTER;
+    if (!dc_snowflake_is_valid(application_id)) return DC_ERROR_INVALID_PARAM;
+    if (!interaction_token || interaction_token[0] == '\0') return DC_ERROR_INVALID_PARAM;
+    if (payload_json[0] == '\0' || filename[0] == '\0' || file_size == 0u) return DC_ERROR_INVALID_PARAM;
+
+    char app_buf[32];
+    dc_status_t st = dc_snowflake_to_cstr(application_id, app_buf, sizeof(app_buf));
+    if (st != DC_OK) return st;
+
+    dc_string_t path;
+    dc_rest_response_t resp;
+    st = dc_string_init(&path);
+    if (st != DC_OK) return st;
+    st = dc_rest_response_init(&resp);
+    if (st != DC_OK) {
+        dc_string_free(&path);
+        return st;
+    }
+
+    st = dc_string_printf(&path, "/webhooks/%s/%s", app_buf, interaction_token);
+    if (st == DC_OK) {
+        st = dc_client_execute_multipart_request(client, DC_HTTP_POST, dc_string_cstr(&path), payload_json,
+                                                 file_data, file_size, filename, content_type, 1, &resp);
     }
     if (st == DC_OK && message_id) {
         st = dc_client_parse_message_id(dc_string_cstr(&resp.http.body),
