@@ -10,6 +10,13 @@
 #include <stdarg.h>
 #include "dc_status.h"
 
+#if defined(__GNUC__) || defined(__clang__)
+#define DC_PRINTF_LIKE(format_index, first_arg) \
+    __attribute__((format(printf, format_index, first_arg)))
+#else
+#define DC_PRINTF_LIKE(format_index, first_arg)
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -125,7 +132,8 @@ dc_status_t dc_string_append_string(dc_string_t* str, const dc_string_t* other);
  * @param ... Format arguments
  * @return DC_OK on success, error code on failure
  */
-dc_status_t dc_string_append_printf(dc_string_t* str, const char* format, ...);
+dc_status_t dc_string_append_printf(dc_string_t* str, const char* format, ...)
+    DC_PRINTF_LIKE(2, 3);
 
 /**
  * @brief Format and append to string (vprintf-style)
@@ -134,13 +142,15 @@ dc_status_t dc_string_append_printf(dc_string_t* str, const char* format, ...);
  * @param args Format arguments
  * @return DC_OK on success, error code on failure
  */
-dc_status_t dc_string_append_vprintf(dc_string_t* str, const char* format, va_list args);
+dc_status_t dc_string_append_vprintf(dc_string_t* str, const char* format, va_list args)
+    DC_PRINTF_LIKE(2, 0);
 
 /**
  * @brief Set string content from C string
  * @param str Pointer to string structure
  * @param cstr C string to copy from
  * @return DC_OK on success, error code on failure
+ * @note The source may point into the string's existing buffer.
  */
 dc_status_t dc_string_set_cstr(dc_string_t* str, const char* cstr);
 
@@ -150,6 +160,7 @@ dc_status_t dc_string_set_cstr(dc_string_t* str, const char* cstr);
  * @param data Buffer to copy from
  * @param length Length of data
  * @return DC_OK on success, error code on failure
+ * @note The source may overlap the string's existing buffer.
  */
 dc_status_t dc_string_set_buffer(dc_string_t* str, const char* data, size_t length);
 
@@ -160,7 +171,8 @@ dc_status_t dc_string_set_buffer(dc_string_t* str, const char* data, size_t leng
  * @param ... Format arguments
  * @return DC_OK on success, error code on failure
  */
-dc_status_t dc_string_printf(dc_string_t* str, const char* format, ...);
+dc_status_t dc_string_printf(dc_string_t* str, const char* format, ...)
+    DC_PRINTF_LIKE(2, 3);
 
 /**
  * @brief Format string content (vprintf-style)
@@ -169,7 +181,8 @@ dc_status_t dc_string_printf(dc_string_t* str, const char* format, ...);
  * @param args Format arguments
  * @return DC_OK on success, error code on failure
  */
-dc_status_t dc_string_vprintf(dc_string_t* str, const char* format, va_list args);
+dc_status_t dc_string_vprintf(dc_string_t* str, const char* format, va_list args)
+    DC_PRINTF_LIKE(2, 0);
 
 /**
  * @brief Get C string pointer (null-terminated)

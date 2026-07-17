@@ -50,13 +50,13 @@ int test_cdn_main(void) {
                        dc_string_cstr(&url), "cdn url base slash value");
 
     TEST_ASSERT_EQ(DC_OK,
-                   dc_cdn_user_avatar(123, "a_hash", DC_CDN_IMAGE_PNG, 64, 1, &url),
+                   dc_cdn_user_avatar(123ULL, "a_hash", DC_CDN_IMAGE_PNG, 64, 1, &url),
                    "cdn user avatar animated");
     TEST_ASSERT_STR_EQ("https://cdn.discordapp.com/avatars/123/a_hash.gif?size=64",
                        dc_string_cstr(&url), "cdn user avatar animated value");
 
     TEST_ASSERT_EQ(DC_OK,
-                   dc_cdn_emoji(42, 1, DC_CDN_IMAGE_PNG, 64, &url),
+                   dc_cdn_emoji(42ULL, 1, DC_CDN_IMAGE_PNG, 64, &url),
                    "cdn emoji animated");
     TEST_ASSERT_STR_EQ("https://cdn.discordapp.com/emojis/42.gif?size=64",
                        dc_string_cstr(&url), "cdn emoji animated value");

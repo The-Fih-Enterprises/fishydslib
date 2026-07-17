@@ -40,6 +40,8 @@ static void test_client_symbol_surface(void) {
     TEST_ASSERT((&dc_client_create_message) != NULL, "symbol dc_client_create_message");
     TEST_ASSERT((&dc_client_create_message_command_simple) != NULL, "symbol dc_client_create_message_command_simple");
     TEST_ASSERT((&dc_client_create_message_json) != NULL, "symbol dc_client_create_message_json");
+    TEST_ASSERT((&dc_client_create_message_multipart) != NULL, "symbol dc_client_create_message_multipart");
+    TEST_ASSERT((&dc_client_create_message_payload_multipart) != NULL, "symbol dc_client_create_message_payload_multipart");
     TEST_ASSERT((&dc_client_create_reaction_encoded) != NULL, "symbol dc_client_create_reaction_encoded");
     TEST_ASSERT((&dc_client_create_stage_instance_json) != NULL, "symbol dc_client_create_stage_instance_json");
     TEST_ASSERT((&dc_client_create_user_command_simple) != NULL, "symbol dc_client_create_user_command_simple");
@@ -69,6 +71,8 @@ static void test_client_symbol_surface(void) {
     TEST_ASSERT((&dc_client_edit_channel_permissions_json) != NULL, "symbol dc_client_edit_channel_permissions_json");
     TEST_ASSERT((&dc_client_edit_message_content) != NULL, "symbol dc_client_edit_message_content");
     TEST_ASSERT((&dc_client_edit_message_json) != NULL, "symbol dc_client_edit_message_json");
+    TEST_ASSERT((&dc_client_edit_message_multipart) != NULL, "symbol dc_client_edit_message_multipart");
+    TEST_ASSERT((&dc_client_edit_message_payload_multipart) != NULL, "symbol dc_client_edit_message_payload_multipart");
     TEST_ASSERT((&dc_client_edit_webhook_message_json) != NULL, "symbol dc_client_edit_webhook_message_json");
     TEST_ASSERT((&dc_client_end_poll_json) != NULL, "symbol dc_client_end_poll_json");
     TEST_ASSERT((&dc_client_execute_webhook_json) != NULL, "symbol dc_client_execute_webhook_json");
@@ -105,6 +109,8 @@ static void test_client_symbol_surface(void) {
     TEST_ASSERT((&dc_client_get_guild_integrations_json) != NULL, "symbol dc_client_get_guild_integrations_json");
     TEST_ASSERT((&dc_client_get_guild_invites_json) != NULL, "symbol dc_client_get_guild_invites_json");
     TEST_ASSERT((&dc_client_get_guild_json) != NULL, "symbol dc_client_get_guild_json");
+    TEST_ASSERT((&dc_client_get_guild_with_counts) != NULL, "symbol dc_client_get_guild_with_counts");
+    TEST_ASSERT((&dc_client_get_guild_with_counts_json) != NULL, "symbol dc_client_get_guild_with_counts_json");
     TEST_ASSERT((&dc_client_get_guild_member) != NULL, "symbol dc_client_get_guild_member");
     TEST_ASSERT((&dc_client_get_guild_member_json) != NULL, "symbol dc_client_get_guild_member_json");
     TEST_ASSERT((&dc_client_get_guild_onboarding_json) != NULL, "symbol dc_client_get_guild_onboarding_json");
@@ -309,6 +315,8 @@ static void test_client_null_guard_coverage(void) {
     TEST_ASSERT_EQ(DC_ERROR_NULL_POINTER, dc_client_create_message_json(NULL, (dc_snowflake_t)0, NULL, NULL), "dc_client_create_message_json null client");
     TEST_ASSERT_EQ(DC_ERROR_NULL_POINTER, dc_client_get_guild_json(NULL, (dc_snowflake_t)0, NULL), "dc_client_get_guild_json null client");
     TEST_ASSERT_EQ(DC_ERROR_NULL_POINTER, dc_client_get_guild(NULL, (dc_snowflake_t)0, NULL), "dc_client_get_guild null client");
+    TEST_ASSERT_EQ(DC_ERROR_NULL_POINTER, dc_client_get_guild_with_counts_json(NULL, (dc_snowflake_t)0, NULL), "dc_client_get_guild_with_counts_json null client");
+    TEST_ASSERT_EQ(DC_ERROR_NULL_POINTER, dc_client_get_guild_with_counts(NULL, (dc_snowflake_t)0, NULL), "dc_client_get_guild_with_counts null client");
     TEST_ASSERT_EQ(DC_ERROR_NULL_POINTER, dc_client_get_guild_channels_json(NULL, (dc_snowflake_t)0, NULL), "dc_client_get_guild_channels_json null client");
     TEST_ASSERT_EQ(DC_ERROR_NULL_POINTER, dc_client_get_guild_channels(NULL, (dc_snowflake_t)0, NULL), "dc_client_get_guild_channels null client");
     TEST_ASSERT_EQ(DC_ERROR_NULL_POINTER, dc_client_get_channel(NULL, (dc_snowflake_t)0, NULL), "dc_client_get_channel null client");

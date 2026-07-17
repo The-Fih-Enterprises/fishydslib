@@ -61,7 +61,10 @@ typedef enum {
  * @brief Interaction data object (typed core fields + raw JSON payload sections)
  */
 typedef struct {
+    /** Application command ID. Present as a snowflake for command interactions. */
     dc_optional_snowflake_t id;
+    /** Component ID. Present as a 32-bit integer for component interactions. */
+    dc_optional_i32_t component_id;
     int has_name;
     dc_string_t name;
     int has_type;
@@ -78,6 +81,8 @@ typedef struct {
     dc_string_t resolved_json;
     int has_values;
     dc_string_t values_json;
+    int has_components;
+    dc_string_t components_json;
 } dc_interaction_data_t;
 
 dc_status_t dc_interaction_data_init(dc_interaction_data_t* data);

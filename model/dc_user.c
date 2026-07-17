@@ -176,7 +176,8 @@ dc_status_t dc_user_get_mention(const dc_user_t* user, dc_string_t* mention) {
     return dc_string_printf(mention, "<@%s>", buf);
 }
 
-dc_status_t dc_user_get_avatar_url(const dc_user_t* user, uint16_t size, const char* format, dc_string_t* url) {
+dc_status_t dc_user_get_avatar_url(const dc_user_t* user, unsigned int size,
+                                   const char* format, dc_string_t* url) {
     if (!user || !url || !format) return DC_ERROR_NULL_POINTER;
     if (!dc_user_avatar_size_valid(size)) return DC_ERROR_INVALID_PARAM;
     if (!dc_user_avatar_format_valid(format)) return DC_ERROR_INVALID_PARAM;
@@ -189,7 +190,8 @@ dc_status_t dc_user_get_avatar_url(const dc_user_t* user, uint16_t size, const c
                             id_buf, dc_string_cstr(&user->avatar), format, (unsigned)size);
 }
 
-dc_status_t dc_user_get_default_avatar_url(const dc_user_t* user, uint16_t size, dc_string_t* url) {
+dc_status_t dc_user_get_default_avatar_url(const dc_user_t* user, unsigned int size,
+                                           dc_string_t* url) {
     if (!user || !url) return DC_ERROR_NULL_POINTER;
     if (!dc_user_avatar_size_valid(size)) return DC_ERROR_INVALID_PARAM;
 
@@ -210,7 +212,8 @@ dc_status_t dc_user_get_default_avatar_url(const dc_user_t* user, uint16_t size,
                             index, (unsigned)size);
 }
 
-dc_status_t dc_user_get_banner_url(const dc_user_t* user, uint16_t size, const char* format, dc_string_t* url) {
+dc_status_t dc_user_get_banner_url(const dc_user_t* user, unsigned int size,
+                                   const char* format, dc_string_t* url) {
     if (!user || !url || !format) return DC_ERROR_NULL_POINTER;
     if (!dc_user_avatar_size_valid(size)) return DC_ERROR_INVALID_PARAM;
     if (!dc_user_avatar_format_valid(format)) return DC_ERROR_INVALID_PARAM;

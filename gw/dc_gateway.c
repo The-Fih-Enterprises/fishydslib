@@ -537,8 +537,16 @@ static dc_status_t dc_gateway_build_voice_state_payload(dc_snowflake_t guild_id,
         yyjson_mut_obj_add_null(doc.doc, d, "channel_id");
     }
 
-    yyjson_mut_obj_add_bool(doc.doc, d, "self_mute", self_mute != 0);
-    yyjson_mut_obj_add_bool(doc.doc, d, "self_deaf", self_deaf != 0);
+    if (self_mute) {
+        yyjson_mut_obj_add_true(doc.doc, d, "self_mute");
+    } else {
+        yyjson_mut_obj_add_false(doc.doc, d, "self_mute");
+    }
+    if (self_deaf) {
+        yyjson_mut_obj_add_true(doc.doc, d, "self_deaf");
+    } else {
+        yyjson_mut_obj_add_false(doc.doc, d, "self_deaf");
+    }
 
     st = dc_gateway_json_serialize(doc.doc, out);
     dc_json_mut_doc_free(&doc);
@@ -1337,6 +1345,19 @@ dc_status_t dc_gateway_client_request_guild_members(dc_gateway_client_t* client,
     const int has_user_ids = (user_ids != NULL && user_id_count > 0u);
     if (has_query == has_user_ids) return DC_ERROR_INVALID_PARAM;
     if (has_user_ids && user_id_count > 100u) return DC_ERROR_INVALID_PARAM;
+    if (has_query && query[0] != '\0' && limit > 100u) return DC_ERROR_INVALID_PARAM;
+    if (has_query && query[0] == '\0' && limit == 0u &&
+        (client->intents & DC_INTENT_GUILD_MEMBERS) == 0u) {
+        return DC_ERROR_INVALID_PARAM;
+    }
+    if (presences && (client->intents & DC_INTENT_GUILD_PRESENCES) == 0u) {
+        return DC_ERROR_INVALID_PARAM;
+    }
+    if (has_user_ids) {
+        for (size_t i = 0; i < user_id_count; i++) {
+            if (!dc_snowflake_is_valid(user_ids[i])) return DC_ERROR_INVALID_PARAM;
+        }
+    }
     if (!client->wsi || client->state != DC_GATEWAY_READY) return DC_ERROR_INVALID_STATE;
 
     dc_string_t payload;

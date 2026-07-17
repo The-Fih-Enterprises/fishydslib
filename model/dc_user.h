@@ -172,7 +172,7 @@ dc_status_t dc_user_get_mention(const dc_user_t* user, dc_string_t* mention);
  * @param url String to store URL
  * @return DC_OK on success, error code on failure
  */
-dc_status_t dc_user_get_avatar_url(const dc_user_t* user, uint16_t size, 
+dc_status_t dc_user_get_avatar_url(const dc_user_t* user, unsigned int size,
                                    const char* format, dc_string_t* url);
 
 /**
@@ -182,7 +182,8 @@ dc_status_t dc_user_get_avatar_url(const dc_user_t* user, uint16_t size,
  * @param url String to store URL
  * @return DC_OK on success, error code on failure
  */
-dc_status_t dc_user_get_default_avatar_url(const dc_user_t* user, uint16_t size, dc_string_t* url);
+dc_status_t dc_user_get_default_avatar_url(const dc_user_t* user, unsigned int size,
+                                           dc_string_t* url);
 
 /**
  * @brief Get user banner URL
@@ -192,7 +193,7 @@ dc_status_t dc_user_get_default_avatar_url(const dc_user_t* user, uint16_t size,
  * @param url String to store URL
  * @return DC_OK on success, error code on failure
  */
-dc_status_t dc_user_get_banner_url(const dc_user_t* user, uint16_t size, 
+dc_status_t dc_user_get_banner_url(const dc_user_t* user, unsigned int size,
                                    const char* format, dc_string_t* url);
 
 /**

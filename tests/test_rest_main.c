@@ -20,6 +20,7 @@ void test_rest_execute_documented_routes(void);
 void test_rest_execute_rejects_non_https_full_url(void);
 void test_rest_execute_rejects_non_discord_https_full_url(void);
 void test_rest_execute_requires_content_type_for_raw_body(void);
+void test_rest_execute_preserves_binary_body(void);
 void test_rest_request_headers_case_insensitive_reserved(void);
 
 #include <stdio.h>
@@ -44,6 +45,7 @@ int main(void) {
     test_rest_execute_rejects_non_https_full_url();
     test_rest_execute_rejects_non_discord_https_full_url();
     test_rest_execute_requires_content_type_for_raw_body();
+    test_rest_execute_preserves_binary_body();
     test_rest_request_headers_case_insensitive_reserved();
     
     printf("\n=== REST Client Test Summary ===\n");

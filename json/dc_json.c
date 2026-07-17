@@ -61,7 +61,11 @@ static dc_status_t dc_json_read_internal(const char* json_data, size_t json_len,
     if (json_len == 0) return DC_ERROR_INVALID_PARAM;
 
     yyjson_read_err err;
-    doc->doc = yyjson_read_opts((char*)(void*)json_data, json_len, flags, NULL, &err);
+    /* yyjson's options API uses char* because its optional in-situ mode can
+     * mutate input. This wrapper never enables that mode, so the buffer stays
+     * read-only. The uintptr_t round trip avoids discarding const directly. */
+    doc->doc = yyjson_read_opts((char*)(uintptr_t)(const void*)json_data,
+                                json_len, flags, NULL, &err);
     if (!doc->doc) {
         doc->root = NULL;
         return DC_ERROR_JSON;

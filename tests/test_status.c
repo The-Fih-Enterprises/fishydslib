@@ -7,52 +7,143 @@
 #include "core/dc_status.h"
 
 void test_status_string(void) {
-    TEST_ASSERT_STR_EQ("Success", dc_status_string(DC_OK), "DC_OK string");
-    TEST_ASSERT_STR_EQ("Invalid parameter", dc_status_string(DC_ERROR_INVALID_PARAM), "DC_ERROR_INVALID_PARAM string");
-    TEST_ASSERT_STR_EQ("Out of memory", dc_status_string(DC_ERROR_OUT_OF_MEMORY), "DC_ERROR_OUT_OF_MEMORY string");
-    TEST_ASSERT_STR_EQ("Not implemented", dc_status_string(DC_ERROR_NOT_IMPLEMENTED), "DC_ERROR_NOT_IMPLEMENTED string");
-    TEST_ASSERT_STR_EQ("Bad request", dc_status_string(DC_ERROR_BAD_REQUEST), "DC_ERROR_BAD_REQUEST string");
+    static const struct {
+        dc_status_t status;
+        const char* text;
+    } cases[] = {
+        { DC_OK, "Success" },
+        { DC_ERROR_INVALID_PARAM, "Invalid parameter" },
+        { DC_ERROR_NULL_POINTER, "Null pointer" },
+        { DC_ERROR_OUT_OF_MEMORY, "Out of memory" },
+        { DC_ERROR_BUFFER_TOO_SMALL, "Buffer too small" },
+        { DC_ERROR_INVALID_FORMAT, "Invalid format" },
+        { DC_ERROR_PARSE_ERROR, "Parse error" },
+        { DC_ERROR_NETWORK, "Network error" },
+        { DC_ERROR_HTTP, "HTTP error" },
+        { DC_ERROR_WEBSOCKET, "WebSocket error" },
+        { DC_ERROR_JSON, "JSON error" },
+        { DC_ERROR_RATE_LIMITED, "Rate limited" },
+        { DC_ERROR_UNAUTHORIZED, "Unauthorized" },
+        { DC_ERROR_FORBIDDEN, "Forbidden" },
+        { DC_ERROR_NOT_FOUND, "Not found" },
+        { DC_ERROR_TIMEOUT, "Timeout" },
+        { DC_ERROR_NOT_IMPLEMENTED, "Not implemented" },
+        { DC_ERROR_UNKNOWN, "Unknown error" },
+        { DC_ERROR_BAD_REQUEST, "Bad request" },
+        { DC_ERROR_NOT_MODIFIED, "Not modified" },
+        { DC_ERROR_METHOD_NOT_ALLOWED, "Method not allowed" },
+        { DC_ERROR_CONFLICT, "Conflict" },
+        { DC_ERROR_UNAVAILABLE, "Unavailable" },
+        { DC_ERROR_SERVER, "Server error" },
+        { DC_ERROR_INVALID_STATE, "Invalid state" },
+        { DC_ERROR_TRY_AGAIN, "Try again" }
+    };
+
+    const size_t count = sizeof(cases) / sizeof(cases[0]);
+    for (size_t i = 0; i < count; i++) {
+        TEST_ASSERT_STR_EQ(cases[i].text, dc_status_string(cases[i].status),
+                           "every declared status has stable text");
+    }
+    TEST_ASSERT_STR_EQ("Invalid status code", dc_status_string((dc_status_t)-1),
+                       "negative status is invalid");
+    TEST_ASSERT_STR_EQ("Invalid status code", dc_status_string((dc_status_t)9999),
+                       "large status is invalid");
 }
 
 void test_status_recoverable(void) {
-    TEST_ASSERT_EQ(0, dc_status_is_recoverable(DC_OK), "DC_OK not recoverable");
-    TEST_ASSERT_EQ(0, dc_status_is_recoverable(DC_ERROR_INVALID_PARAM), "DC_ERROR_INVALID_PARAM not recoverable");
-    TEST_ASSERT_EQ(1, dc_status_is_recoverable(DC_ERROR_NETWORK), "DC_ERROR_NETWORK recoverable");
-    TEST_ASSERT_EQ(1, dc_status_is_recoverable(DC_ERROR_TIMEOUT), "DC_ERROR_TIMEOUT recoverable");
-    TEST_ASSERT_EQ(1, dc_status_is_recoverable(DC_ERROR_RATE_LIMITED), "DC_ERROR_RATE_LIMITED recoverable");
-    TEST_ASSERT_EQ(1, dc_status_is_recoverable(DC_ERROR_SERVER), "DC_ERROR_SERVER recoverable");
+    for (int value = (int)DC_OK; value <= (int)DC_ERROR_TRY_AGAIN; value++) {
+        const dc_status_t status = (dc_status_t)value;
+        const int expected =
+            (status == DC_ERROR_NETWORK || status == DC_ERROR_TIMEOUT ||
+             status == DC_ERROR_RATE_LIMITED || status == DC_ERROR_UNAVAILABLE ||
+             status == DC_ERROR_SERVER || status == DC_ERROR_TRY_AGAIN) ? 1 : 0;
+        TEST_ASSERT_EQ(expected, dc_status_is_recoverable(status),
+                       "recoverability is classified for every status");
+    }
+    TEST_ASSERT_EQ(0, dc_status_is_recoverable((dc_status_t)-1),
+                   "negative unknown status is not recoverable");
+    TEST_ASSERT_EQ(0, dc_status_is_recoverable((dc_status_t)9999),
+                   "large unknown status is not recoverable");
 }
 
 void test_status_from_http(void) {
-    TEST_ASSERT_EQ(DC_OK, dc_status_from_http(200), "HTTP 200 OK");
-    TEST_ASSERT_EQ(DC_ERROR_NOT_MODIFIED, dc_status_from_http(304), "HTTP 304 not modified");
-    TEST_ASSERT_EQ(DC_ERROR_BAD_REQUEST, dc_status_from_http(400), "HTTP 400 bad request");
-    TEST_ASSERT_EQ(DC_ERROR_UNAUTHORIZED, dc_status_from_http(401), "HTTP 401 unauthorized");
-    TEST_ASSERT_EQ(DC_ERROR_FORBIDDEN, dc_status_from_http(403), "HTTP 403 forbidden");
-    TEST_ASSERT_EQ(DC_ERROR_NOT_FOUND, dc_status_from_http(404), "HTTP 404 not found");
-    TEST_ASSERT_EQ(DC_ERROR_METHOD_NOT_ALLOWED, dc_status_from_http(405), "HTTP 405 method not allowed");
-    TEST_ASSERT_EQ(DC_ERROR_RATE_LIMITED, dc_status_from_http(429), "HTTP 429 rate limited");
-    TEST_ASSERT_EQ(DC_ERROR_UNAVAILABLE, dc_status_from_http(502), "HTTP 502 unavailable");
-    TEST_ASSERT_EQ(DC_ERROR_SERVER, dc_status_from_http(500), "HTTP 500 server error");
+    TEST_ASSERT_EQ(DC_ERROR_HTTP, dc_status_from_http(-1L), "negative HTTP status");
+    TEST_ASSERT_EQ(DC_ERROR_HTTP, dc_status_from_http(0L), "zero HTTP status");
+    TEST_ASSERT_EQ(DC_ERROR_HTTP, dc_status_from_http(199L), "informational status");
+    TEST_ASSERT_EQ(DC_OK, dc_status_from_http(200L), "HTTP 200 OK");
+    TEST_ASSERT_EQ(DC_OK, dc_status_from_http(201L), "HTTP 201 created");
+    TEST_ASSERT_EQ(DC_OK, dc_status_from_http(202L), "HTTP 202 accepted");
+    TEST_ASSERT_EQ(DC_ERROR_HTTP, dc_status_from_http(203L), "unlisted HTTP 203");
+    TEST_ASSERT_EQ(DC_OK, dc_status_from_http(204L), "HTTP 204 no content");
+    TEST_ASSERT_EQ(DC_ERROR_HTTP, dc_status_from_http(299L), "unlisted 2xx status");
+    TEST_ASSERT_EQ(DC_ERROR_NOT_MODIFIED, dc_status_from_http(304L), "HTTP 304 not modified");
+    TEST_ASSERT_EQ(DC_ERROR_BAD_REQUEST, dc_status_from_http(400L), "HTTP 400 bad request");
+    TEST_ASSERT_EQ(DC_ERROR_UNAUTHORIZED, dc_status_from_http(401L), "HTTP 401 unauthorized");
+    TEST_ASSERT_EQ(DC_ERROR_FORBIDDEN, dc_status_from_http(403L), "HTTP 403 forbidden");
+    TEST_ASSERT_EQ(DC_ERROR_NOT_FOUND, dc_status_from_http(404L), "HTTP 404 not found");
+    TEST_ASSERT_EQ(DC_ERROR_METHOD_NOT_ALLOWED, dc_status_from_http(405L), "HTTP 405 method not allowed");
+    TEST_ASSERT_EQ(DC_ERROR_CONFLICT, dc_status_from_http(409L), "HTTP 409 conflict");
+    TEST_ASSERT_EQ(DC_ERROR_RATE_LIMITED, dc_status_from_http(429L), "HTTP 429 rate limited");
+    TEST_ASSERT_EQ(DC_ERROR_HTTP, dc_status_from_http(499L), "unlisted 4xx status");
+    TEST_ASSERT_EQ(DC_ERROR_SERVER, dc_status_from_http(500L), "HTTP 500 server error");
+    TEST_ASSERT_EQ(DC_ERROR_SERVER, dc_status_from_http(501L), "HTTP 501 server error");
+    TEST_ASSERT_EQ(DC_ERROR_UNAVAILABLE, dc_status_from_http(502L), "HTTP 502 unavailable");
+    TEST_ASSERT_EQ(DC_ERROR_UNAVAILABLE, dc_status_from_http(503L), "HTTP 503 unavailable");
+    TEST_ASSERT_EQ(DC_ERROR_SERVER, dc_status_from_http(504L), "HTTP 504 server error");
+    TEST_ASSERT_EQ(DC_ERROR_SERVER, dc_status_from_http(599L), "HTTP 599 server boundary");
+    TEST_ASSERT_EQ(DC_ERROR_HTTP, dc_status_from_http(600L), "HTTP 600 outside server range");
 }
 
 void test_status_from_json(void) {
-    TEST_ASSERT_STR_EQ("Unknown interaction", dc_status_string_json(10062),
-                       "Discord JSON error string");
-    TEST_ASSERT_STR_EQ("Unknown Discord JSON error", dc_status_string_json(123456),
+    static const struct {
+        long code;
+        const char* text;
+        dc_status_t status;
+    } exact_cases[] = {
+        { 0L, "General error", DC_ERROR_JSON },
+        { 10001L, "Unknown account", DC_ERROR_NOT_FOUND },
+        { 10002L, "Unknown application", DC_ERROR_NOT_FOUND },
+        { 10003L, "Unknown channel", DC_ERROR_NOT_FOUND },
+        { 10062L, "Unknown interaction", DC_ERROR_NOT_FOUND },
+        { 40001L, "Unauthorized", DC_ERROR_UNAUTHORIZED },
+        { 40060L, "Interaction already acknowledged", DC_ERROR_CONFLICT },
+        { 50001L, "Missing access", DC_ERROR_FORBIDDEN },
+        { 50013L, "Missing permissions", DC_ERROR_FORBIDDEN },
+        { 50035L, "Invalid form body", DC_ERROR_INVALID_FORMAT }
+    };
+    const size_t count = sizeof(exact_cases) / sizeof(exact_cases[0]);
+    for (size_t i = 0; i < count; i++) {
+        TEST_ASSERT_STR_EQ(exact_cases[i].text, dc_status_string_json(exact_cases[i].code),
+                           "known Discord JSON error has stable text");
+        TEST_ASSERT_EQ(exact_cases[i].status, dc_status_from_json(exact_cases[i].code),
+                       "known Discord JSON error has stable status mapping");
+    }
+
+    TEST_ASSERT_STR_EQ("Unknown Discord JSON error", dc_status_string_json(123456L),
                        "Unknown Discord JSON error string");
-    TEST_ASSERT_EQ(DC_ERROR_JSON, dc_status_from_json(0),
-                   "Discord JSON code 0 maps to JSON error");
-    TEST_ASSERT_EQ(DC_ERROR_NOT_FOUND, dc_status_from_json(10003),
-                   "Discord unknown channel maps to not found");
-    TEST_ASSERT_EQ(DC_ERROR_UNAUTHORIZED, dc_status_from_json(40001),
-                   "Discord unauthorized maps to unauthorized");
-    TEST_ASSERT_EQ(DC_ERROR_CONFLICT, dc_status_from_json(40060),
-                   "Discord interaction acknowledged maps to conflict");
-    TEST_ASSERT_EQ(DC_ERROR_FORBIDDEN, dc_status_from_json(50013),
-                   "Discord missing permissions maps to forbidden");
-    TEST_ASSERT_EQ(DC_ERROR_INVALID_FORMAT, dc_status_from_json(50035),
-                   "Discord invalid form body maps to invalid format");
+    TEST_ASSERT_STR_EQ("Unknown Discord JSON error", dc_status_string_json(-1L),
+                       "negative Discord JSON code has fallback text");
+
+    TEST_ASSERT_EQ(DC_ERROR_JSON, dc_status_from_json(-1L), "negative JSON code");
+    TEST_ASSERT_EQ(DC_ERROR_JSON, dc_status_from_json(9999L), "below range JSON code");
+    TEST_ASSERT_EQ(DC_ERROR_NOT_FOUND, dc_status_from_json(10000L),
+                   "not-found family lower boundary");
+    TEST_ASSERT_EQ(DC_ERROR_NOT_FOUND, dc_status_from_json(19999L),
+                   "not-found family upper boundary");
+    TEST_ASSERT_EQ(DC_ERROR_FORBIDDEN, dc_status_from_json(20000L),
+                   "forbidden family lower boundary");
+    TEST_ASSERT_EQ(DC_ERROR_FORBIDDEN, dc_status_from_json(29999L),
+                   "forbidden family upper boundary");
+    TEST_ASSERT_EQ(DC_ERROR_CONFLICT, dc_status_from_json(30000L),
+                   "conflict family lower boundary");
+    TEST_ASSERT_EQ(DC_ERROR_CONFLICT, dc_status_from_json(39999L),
+                   "conflict family upper boundary");
+    TEST_ASSERT_EQ(DC_ERROR_BAD_REQUEST, dc_status_from_json(40000L),
+                   "bad-request family lower boundary");
+    TEST_ASSERT_EQ(DC_ERROR_BAD_REQUEST, dc_status_from_json(59999L),
+                   "bad-request family upper boundary");
+    TEST_ASSERT_EQ(DC_ERROR_JSON, dc_status_from_json(60000L),
+                   "above range JSON code");
 }
 
 void test_result_macros(void) {

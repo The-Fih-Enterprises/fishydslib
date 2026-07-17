@@ -19,8 +19,8 @@ vcpkg_installed/
 **/.env
 **/.env.ex
 
-# The example folder is local-only,
-examples/
+# Example sources are versioned; their local credentials remain covered by
+# the **/.env and **/.env.ex rules above.
 
 # Ignore repository GitHub metadata/workflows
 .github/

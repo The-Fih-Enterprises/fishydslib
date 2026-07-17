@@ -192,11 +192,27 @@ static dc_status_t dc_gateway_parse_interaction_data(yyjson_val* data_val,
     dc_optional_cstr_t str_opt = {0};
     dc_optional_i64_t i64_opt = {0};
 
-    st = dc_json_get_snowflake_optional(data_val, "id", &sf_opt);
-    if (st != DC_OK) return st;
-    if (sf_opt.is_set) {
-        data->id.is_set = 1;
-        data->id.value = (dc_snowflake_t)sf_opt.value;
+    /* `data.id` is overloaded by Discord: command interactions use a
+       snowflake string, while component interactions use a 32-bit JSON
+       integer. Keep both representations typed instead of rejecting one. */
+    yyjson_val* id_val = yyjson_obj_get(data_val, "id");
+    if (id_val && !yyjson_is_null(id_val)) {
+        if (yyjson_is_str(id_val)) {
+            const char* id_str = yyjson_get_str(id_val);
+            dc_snowflake_t id = 0;
+            if (!id_str) return DC_ERROR_INVALID_FORMAT;
+            st = dc_snowflake_from_string(id_str, &id);
+            if (st != DC_OK) return st;
+            data->id.is_set = 1;
+            data->id.value = id;
+        } else if (yyjson_is_int(id_val)) {
+            int64_t id = yyjson_get_sint(id_val);
+            if (id < INT32_MIN || id > INT32_MAX) return DC_ERROR_INVALID_FORMAT;
+            data->component_id.is_set = 1;
+            data->component_id.value = (int32_t)id;
+        } else {
+            return DC_ERROR_INVALID_FORMAT;
+        }
     }
 
     st = dc_json_get_string_optional(data_val, "name", &str_opt);
@@ -262,6 +278,13 @@ static dc_status_t dc_gateway_parse_interaction_data(yyjson_val* data_val,
         st = dc_gateway_copy_raw_json(values, &data->values_json);
         if (st != DC_OK) return st;
         data->has_values = 1;
+    }
+
+    yyjson_val* components = yyjson_obj_get(data_val, "components");
+    if (components && !yyjson_is_null(components)) {
+        st = dc_gateway_copy_raw_json(components, &data->components_json);
+        if (st != DC_OK) return st;
+        data->has_components = 1;
     }
 
     return DC_OK;

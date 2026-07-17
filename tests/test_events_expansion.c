@@ -529,22 +529,29 @@ void test_parse_interaction_create_component_dm(void) {
         "\"application_id\":\"202\","
         "\"type\":3,"
         "\"data\":{"
+            "\"id\":2,"
             "\"custom_id\":\"btn_ok\","
             "\"component_type\":2,"
             "\"values\":[\"x\"]"
         "},"
         "\"channel_id\":\"303\","
-        "\"user\":{\"id\":\"404\",\"username\":\"DmUser\",\"discriminator\":\"0000\"},"
+        "\"user\":{\"id\":\"404\",\"username\":\"DmUser\",\"discriminator\":\"0000\","
+            "\"global_name\":null,\"avatar\":null,\"banner\":null,\"accent_color\":null},"
         "\"message\":{"
             "\"id\":\"505\","
-            "\"content\":\"Click\","
-            "\"author\":{\"id\":\"606\",\"username\":\"Bot\",\"discriminator\":\"0000\"},"
+            "\"content\":\"\","
+            "\"author\":{\"id\":\"606\",\"username\":\"Bot\",\"discriminator\":\"0000\","
+                "\"global_name\":null,\"avatar\":null,\"bot\":true},"
             "\"channel_id\":\"303\","
             "\"timestamp\":\"2024-01-01T00:00:00.000Z\","
             "\"tts\":false,"
             "\"mention_everyone\":false,"
             "\"pinned\":false,"
-            "\"type\":0"
+            "\"type\":0,"
+            "\"flags\":32768,"
+            "\"components\":[{\"type\":1,\"id\":1,\"components\":[{"
+                "\"type\":2,\"id\":2,\"style\":1,\"label\":\"OK\","
+                "\"custom_id\":\"btn_ok\"}]}]"
         "},"
         "\"token\":\"tok_component\","
         "\"version\":1,"
@@ -559,6 +566,9 @@ void test_parse_interaction_create_component_dm(void) {
     TEST_ASSERT_EQ(1, interaction.has_message, "component has message");
     TEST_ASSERT_EQ(1, interaction.has_data, "component has data");
     TEST_ASSERT_EQ(1, interaction.data.has_custom_id, "component has custom id");
+    TEST_ASSERT_EQ(1, interaction.data.component_id.is_set, "component has integer id");
+    TEST_ASSERT_EQ(2, interaction.data.component_id.value, "component integer id value");
+    TEST_ASSERT_EQ(0, interaction.data.id.is_set, "component id is not a command snowflake");
     TEST_ASSERT_STR_EQ("btn_ok", dc_string_cstr(&interaction.data.custom_id), "component custom id");
     TEST_ASSERT_EQ(1, interaction.data.has_component_type, "component has component type");
     TEST_ASSERT_EQ(2, interaction.data.component_type, "component type value");
@@ -566,5 +576,33 @@ void test_parse_interaction_create_component_dm(void) {
     TEST_ASSERT_NEQ(NULL, strstr(dc_string_cstr(&interaction.data.values_json), "\"x\""),
                     "component values include selection");
     TEST_ASSERT_EQ(0, interaction.has_context, "component context absent");
+    dc_interaction_free(&interaction);
+}
+
+void test_parse_interaction_create_modal_submit(void) {
+    const char* json = "{"
+        "\"id\":\"102\","
+        "\"application_id\":\"202\","
+        "\"type\":5,"
+        "\"data\":{"
+            "\"custom_id\":\"showcase:modal-submit\","
+            "\"components\":[{\"type\":18,\"id\":1,\"component\":{"
+                "\"type\":4,\"id\":2,\"custom_id\":\"notes\",\"value\":\"hello\"}}]"
+        "},"
+        "\"channel_id\":\"303\","
+        "\"user\":{\"id\":\"404\",\"username\":\"DmUser\",\"discriminator\":\"0000\"},"
+        "\"token\":\"tok_modal\","
+        "\"version\":1"
+    "}";
+
+    dc_interaction_t interaction;
+    TEST_ASSERT_EQ(DC_OK, dc_gateway_event_parse_interaction_create(json, &interaction),
+                   "parse modal submit interaction");
+    TEST_ASSERT_EQ(DC_INTERACTION_TYPE_MODAL_SUBMIT, interaction.type, "modal interaction type");
+    TEST_ASSERT_EQ(1, interaction.data.has_components, "modal data has components");
+    TEST_ASSERT_NEQ(NULL, strstr(dc_string_cstr(&interaction.data.components_json), "\"notes\""),
+                    "modal components preserve custom id");
+    TEST_ASSERT_NEQ(NULL, strstr(dc_string_cstr(&interaction.data.components_json), "\"hello\""),
+                    "modal components preserve submitted value");
     dc_interaction_free(&interaction);
 }

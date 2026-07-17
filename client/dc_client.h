@@ -20,6 +20,7 @@
 #include "model/dc_role.h"
 #include "model/dc_channel.h"
 #include "model/dc_message.h"
+#include "client/dc_message_payload.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -334,6 +335,41 @@ dc_status_t dc_client_create_message_json(dc_client_t* client,
                                           dc_snowflake_t* message_id);
 
 /**
+ * @brief Create a message from a validated typed payload
+ * @param client Discord client
+ * @param channel_id Channel ID
+ * @param payload Typed message payload
+ * @param message_id Pointer to store created message ID (optional)
+ * @return DC_OK on success, error code on failure
+ */
+dc_status_t dc_client_create_message_payload(dc_client_t* client,
+                                             dc_snowflake_t channel_id,
+                                             const dc_message_payload_t* payload,
+                                             dc_snowflake_t* message_id);
+
+/** Create a message with one multipart file and raw payload_json. */
+dc_status_t dc_client_create_message_multipart(
+    dc_client_t* client,
+    dc_snowflake_t channel_id,
+    const char* payload_json,
+    const void* file_data,
+    size_t file_size,
+    const char* filename,
+    const char* content_type,
+    dc_snowflake_t* message_id);
+
+/** Create a typed message payload with one multipart file. */
+dc_status_t dc_client_create_message_payload_multipart(
+    dc_client_t* client,
+    dc_snowflake_t channel_id,
+    const dc_message_payload_t* payload,
+    const void* file_data,
+    size_t file_size,
+    const char* filename,
+    const char* content_type,
+    dc_snowflake_t* message_id);
+
+/**
  * @brief Get guild JSON object
  * @param client Discord client
  * @param guild_id Guild ID
@@ -356,6 +392,31 @@ dc_status_t dc_client_get_guild_json(dc_client_t* client,
 dc_status_t dc_client_get_guild(dc_client_t* client,
                                 dc_snowflake_t guild_id,
                                 dc_guild_t* guild);
+
+/**
+ * @brief Get guild JSON object including approximate member/presence counts
+ * @param client Discord client
+ * @param guild_id Guild ID
+ * @param guild_json Output JSON string (overwritten)
+ * @return DC_OK on success, error code on failure
+ */
+dc_status_t dc_client_get_guild_with_counts_json(dc_client_t* client,
+                                                 dc_snowflake_t guild_id,
+                                                 dc_string_t* guild_json);
+
+/**
+ * @brief Get guild by ID with approximate member/presence counts
+ * @param client Discord client
+ * @param guild_id Guild ID
+ * @param guild Output guild (overwritten)
+ * @return DC_OK on success, error code on failure
+ *
+ * @note Uses Discord's with_counts query parameter. Output overwrites @p guild
+ *       without freeing prior contents.
+ */
+dc_status_t dc_client_get_guild_with_counts(dc_client_t* client,
+                                            dc_snowflake_t guild_id,
+                                            dc_guild_t* guild);
 
 /**
  * @brief Get guild channels JSON array
@@ -1004,6 +1065,30 @@ dc_status_t dc_client_edit_message_json(dc_client_t* client,
                                         dc_snowflake_t message_id,
                                         const char* json_body,
                                         dc_message_t* message);
+dc_status_t dc_client_edit_message_payload(dc_client_t* client,
+                                           dc_snowflake_t channel_id,
+                                           dc_snowflake_t message_id,
+                                           const dc_message_payload_t* payload,
+                                           dc_message_t* message);
+dc_status_t dc_client_edit_message_multipart(dc_client_t* client,
+                                             dc_snowflake_t channel_id,
+                                             dc_snowflake_t message_id,
+                                             const char* payload_json,
+                                             const void* file_data,
+                                             size_t file_size,
+                                             const char* filename,
+                                             const char* content_type,
+                                             dc_message_t* message);
+dc_status_t dc_client_edit_message_payload_multipart(
+    dc_client_t* client,
+    dc_snowflake_t channel_id,
+    dc_snowflake_t message_id,
+    const dc_message_payload_t* payload,
+    const void* file_data,
+    size_t file_size,
+    const char* filename,
+    const char* content_type,
+    dc_message_t* message);
 dc_status_t dc_client_bulk_delete_messages_json(dc_client_t* client,
                                                 dc_snowflake_t channel_id,
                                                 const char* json_body);
@@ -1477,6 +1562,20 @@ dc_status_t dc_client_interaction_respond_message_json(dc_client_t* client,
                                                        const char* data_json);
 
 /**
+ * @brief Respond to an interaction with callback type 4 and a typed payload
+ * @param client Discord client
+ * @param interaction_id Interaction ID
+ * @param interaction_token Interaction token
+ * @param payload Typed message callback data
+ * @return DC_OK on success, error code on failure
+ */
+dc_status_t dc_client_interaction_respond_message_payload(
+    dc_client_t* client,
+    dc_snowflake_t interaction_id,
+    const char* interaction_token,
+    const dc_message_payload_t* payload);
+
+/**
  * @brief Defer an interaction with callback type 5
  * @param client Discord client
  * @param interaction_id Interaction ID
@@ -1512,6 +1611,20 @@ dc_status_t dc_client_interaction_update_message_json(dc_client_t* client,
                                                       dc_snowflake_t interaction_id,
                                                       const char* interaction_token,
                                                       const char* data_json);
+
+/**
+ * @brief Update an interaction's originating message with a typed payload
+ * @param client Discord client
+ * @param interaction_id Interaction ID
+ * @param interaction_token Interaction token
+ * @param payload Typed message callback data
+ * @return DC_OK on success, error code on failure
+ */
+dc_status_t dc_client_interaction_update_message_payload(
+    dc_client_t* client,
+    dc_snowflake_t interaction_id,
+    const char* interaction_token,
+    const dc_message_payload_t* payload);
 
 /**
  * @brief Open a modal in response to an interaction (callback type 9)
@@ -1568,6 +1681,13 @@ dc_status_t dc_client_interaction_edit_original_response_json(dc_client_t* clien
                                                               dc_snowflake_t application_id,
                                                               const char* interaction_token,
                                                               const char* json_body);
+
+/** Edit the original interaction response using a typed message payload. */
+dc_status_t dc_client_interaction_edit_original_response_payload(
+    dc_client_t* client,
+    dc_snowflake_t application_id,
+    const char* interaction_token,
+    const dc_message_payload_t* payload);
 
 /**
  * @brief Edit the original interaction response using multipart/form-data with one uploaded file
@@ -1628,6 +1748,14 @@ dc_status_t dc_client_interaction_create_followup_message_json(dc_client_t* clie
                                                                const char* interaction_token,
                                                                const char* json_body,
                                                                dc_snowflake_t* message_id);
+
+/** Create an interaction follow-up using a typed message payload. */
+dc_status_t dc_client_interaction_create_followup_message_payload(
+    dc_client_t* client,
+    dc_snowflake_t application_id,
+    const char* interaction_token,
+    const dc_message_payload_t* payload,
+    dc_snowflake_t* message_id);
 
 /**
  * @brief Create a followup message for an interaction using multipart/form-data with one uploaded file

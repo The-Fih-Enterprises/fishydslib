@@ -162,7 +162,7 @@ void test_gateway_request_guild_members_invalid(void) {
 
     TEST_ASSERT_EQ(DC_OK, dc_gateway_client_create(&cfg, &client), "create for request guild members");
     TEST_ASSERT_EQ(DC_ERROR_INVALID_STATE,
-                   dc_gateway_client_request_guild_members(client, guild_id, "", 0, 0, NULL, (size_t)0, NULL),
+                   dc_gateway_client_request_guild_members(client, guild_id, "a", 1, 0, NULL, (size_t)0, NULL),
                    "request guild members invalid state");
     TEST_ASSERT_EQ(DC_ERROR_NULL_POINTER,
                    dc_gateway_client_request_guild_members(NULL, guild_id, "", 0, 0, NULL, (size_t)0, NULL),
@@ -177,6 +177,20 @@ void test_gateway_request_guild_members_invalid(void) {
     TEST_ASSERT_EQ(DC_ERROR_INVALID_PARAM,
                    dc_gateway_client_request_guild_members(client, guild_id, "", 0, 0, ids, (size_t)1, NULL),
                    "request guild members query and user ids together");
+    TEST_ASSERT_EQ(DC_ERROR_INVALID_PARAM,
+                   dc_gateway_client_request_guild_members(client, guild_id, "a", 101, 0, NULL, (size_t)0, NULL),
+                   "request guild members prefix limit over 100");
+    TEST_ASSERT_EQ(DC_ERROR_INVALID_PARAM,
+                   dc_gateway_client_request_guild_members(client, guild_id, "", 0, 0, NULL, (size_t)0, NULL),
+                   "request all guild members without intent");
+    TEST_ASSERT_EQ(DC_ERROR_INVALID_PARAM,
+                   dc_gateway_client_request_guild_members(client, guild_id, "a", 1, 1, NULL, (size_t)0, NULL),
+                   "request guild member presences without intent");
+
+    ids[0] = DC_SNOWFLAKE_NULL;
+    TEST_ASSERT_EQ(DC_ERROR_INVALID_PARAM,
+                   dc_gateway_client_request_guild_members(client, guild_id, NULL, 0, 0, ids, (size_t)1, NULL),
+                   "request guild members with invalid user id");
 
     dc_gateway_client_free(client);
 }

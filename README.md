@@ -24,6 +24,21 @@ The codebase is Linux-first. Windows support is present and validated, but the b
 - CMake package export namespace: `fishydslib::`
 - Repository maturity: work in progress, API not yet stable
 
+## Typed Components V2
+
+The first high-level API slice is available in `client/dc_components_v2.h` and `client/dc_message_payload.h`. It builds on the existing `dc_component_t` and JSON layers while avoiding hand-written JSON for normal message/component authoring.
+
+It currently provides:
+
+- typed constructors for message-side Action Rows, Buttons, Selects, Sections, Text Displays, Thumbnails, Media Galleries, Files, Separators, and Containers;
+- ownership-explicit move helpers for component trees;
+- validation for Discord composition rules, limits, and duplicate component identifiers;
+- mention-safe message payload defaults;
+- typed create/edit, interaction response/update, original-response edit, and follow-up client calls;
+- unchanged raw JSON APIs for advanced or newly introduced Discord fields.
+
+Components V2 payloads automatically set `DC_MESSAGE_FLAG_IS_COMPONENTS_V2`; standard `content` is rejected in that mode because Discord disables traditional content and embeds for those messages.
+
 ## Build System Overview
 
 The top-level build is driven by CMake and exposes a compiler-selection cache variable:
@@ -242,7 +257,7 @@ Repository documentation currently includes:
 
 | File | Description |
 |---|---|
-| `FishyDsLib-API-Reference.mdx` | Public API reference for exported headers |
+| `FishyDsLib-API-Reference.mdx` | Curated public API guide; exported headers remain authoritative |
 | `README.md` | Build, dependency, test, and installation overview |
 
 ## License

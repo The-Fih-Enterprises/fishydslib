@@ -15,6 +15,8 @@ dc_status_t dc_interaction_data_init(dc_interaction_data_t* data) {
     if (st != DC_OK) goto fail;
     st = dc_string_init(&data->values_json);
     if (st != DC_OK) goto fail;
+    st = dc_string_init(&data->components_json);
+    if (st != DC_OK) goto fail;
     return DC_OK;
 
 fail:
@@ -29,6 +31,7 @@ void dc_interaction_data_free(dc_interaction_data_t* data) {
     dc_string_free(&data->options_json);
     dc_string_free(&data->resolved_json);
     dc_string_free(&data->values_json);
+    dc_string_free(&data->components_json);
     memset(data, 0, sizeof(*data));
 }
 

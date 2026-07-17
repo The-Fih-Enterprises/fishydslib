@@ -23,14 +23,14 @@ int test_attachments_main(void) {
     TEST_ASSERT(!dc_attachment_filename_is_valid("file\x7f.png"), "filename invalid DEL");
     TEST_ASSERT(!dc_attachment_filename_is_valid("file\xC3\xB1.png"), "filename invalid non-ascii");
 
-    TEST_ASSERT(dc_attachment_size_is_valid(10, 100), "size valid");
-    TEST_ASSERT(dc_attachment_size_is_valid(0, 100), "size zero valid");
-    TEST_ASSERT(!dc_attachment_size_is_valid(200, 100), "size too large invalid");
-    TEST_ASSERT(dc_attachment_size_is_valid(200, 0), "size unlimited valid");
+    TEST_ASSERT(dc_attachment_size_is_valid((size_t)10, (size_t)100), "size valid");
+    TEST_ASSERT(dc_attachment_size_is_valid((size_t)0, (size_t)100), "size zero valid");
+    TEST_ASSERT(!dc_attachment_size_is_valid((size_t)200, (size_t)100), "size too large invalid");
+    TEST_ASSERT(dc_attachment_size_is_valid((size_t)200, (size_t)0), "size unlimited valid");
 
-    TEST_ASSERT(dc_attachment_total_size_is_valid(100, 1000), "total size valid");
-    TEST_ASSERT(!dc_attachment_total_size_is_valid(2000, 1000), "total size too large");
-    TEST_ASSERT(dc_attachment_total_size_is_valid(2000, 0), "total size unlimited");
+    TEST_ASSERT(dc_attachment_total_size_is_valid((size_t)100, (size_t)1000), "total size valid");
+    TEST_ASSERT(!dc_attachment_total_size_is_valid((size_t)2000, (size_t)1000), "total size too large");
+    TEST_ASSERT(dc_attachment_total_size_is_valid((size_t)2000, (size_t)0), "total size unlimited");
 
     TEST_SUITE_END("Attachments Tests");
 }

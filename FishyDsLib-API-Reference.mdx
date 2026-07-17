@@ -1,7 +1,8 @@
 # Fishy Discord Lib API Reference (Discord API v10)
 
-This reference documents the public API exported by `fishydslib/*/*.h` (excluding test-only headers).
-The API is actively evolving, so review release notes and headers when upgrading.
+This reference is a curated guide to the public API exported by `fishydslib/*/*.h`
+(excluding test-only headers). The API is actively evolving, so the installed
+headers remain the source of truth when upgrading.
 
 ## Table of Contents
 - [Conventions](#conventions)
@@ -16,6 +17,11 @@ The API is actively evolving, so review release notes and headers when upgrading
 
 ## Conventions
 
+- The lifecycle, utility, model, HTTP, gateway, and primary client APIs are
+  catalogued below. `client/dc_client.h` also contains newer thin REST route
+  wrappers (including moderation, invite, thread, sticker, scheduled-event,
+  soundboard, and application-command routes) that are not yet individually
+  catalogued in this guide.
 - Unless explicitly noted, APIs return `dc_status_t`.
 - `DC_OK` means success.
 - "Overwrites output" means caller should free existing data in that output object before reuse.
@@ -218,12 +224,16 @@ int main(void) {
 |----------|------------|--------------|-------------|
 | `dc_client_create_message(dc_client_t* client, dc_snowflake_t channel_id, const char* content, dc_snowflake_t* message_id)` | `client`: Discord client, `channel_id`: Channel ID, `content`: Message content, `message_id`: Pointer to store created message ID (optional) | `dc_status_t`: `DC_OK` on success, error code on failure | Send a text message |
 | `dc_client_create_message_json(dc_client_t* client, dc_snowflake_t channel_id, const char* json_body, dc_snowflake_t* message_id)` | `client`: Discord client, `channel_id`: Channel ID, `json_body`: Message JSON payload, `message_id`: Pointer to store created message ID (optional) | `dc_status_t`: `DC_OK` on success, error code on failure | Send message from raw JSON body |
+| `dc_client_create_message_payload(dc_client_t* client, dc_snowflake_t channel_id, const dc_message_payload_t* payload, dc_snowflake_t* message_id)` | `client`: Discord client, `channel_id`: Channel ID, `payload`: Validated typed payload, `message_id`: Optional output | `dc_status_t`: `DC_OK` on success, error code on failure | Send a typed standard or Components V2 message |
+| `dc_client_create_message_multipart(...)`, `dc_client_create_message_payload_multipart(...)` | Channel, raw or typed payload, one file buffer and metadata, optional message ID | `dc_status_t`: `DC_OK` on success, error code on failure | Create a message with one `files[0]` multipart upload |
 | `dc_client_get_channel(dc_client_t* client, dc_snowflake_t channel_id, dc_channel_t* channel)` | `client`: Discord client, `channel_id`: Channel ID, `channel`: Output channel (overwritten) | `dc_status_t`: `DC_OK` on success, error code on failure | Fetch channel object |
 | `dc_client_modify_channel_json(dc_client_t* client, dc_snowflake_t channel_id, const char* json_body, dc_channel_t* channel)` | `client`: Discord client, `channel_id`: Channel ID, `json_body`: JSON payload for `PATCH /channels/{channel.id}`, `channel`: Output channel (optional) | `dc_status_t`: `DC_OK` on success, error code on failure | Patch channel via JSON body |
 | `dc_client_delete_channel(dc_client_t* client, dc_snowflake_t channel_id, dc_channel_t* channel)` | `client`: Discord client, `channel_id`: Channel ID, `channel`: Output deleted channel (optional) | `dc_status_t`: `DC_OK` on success, error code on failure | Delete/close channel |
 | `dc_client_list_channel_messages_json(dc_client_t* client, dc_snowflake_t channel_id, uint32_t limit, dc_snowflake_t before, dc_snowflake_t after, dc_snowflake_t around, dc_string_t* messages_json)` | `client`: Discord client, `channel_id`: Channel ID, `limit`: Max messages (1-100, 0 to use default), `before`: Message ID cursor (0 to omit), `after`: Message ID cursor (0 to omit), `around`: Message ID cursor (0 to omit), `messages_json`: Output JSON string (overwritten) | `dc_status_t`: `DC_OK` on success, error code on failure | List messages as raw JSON |
 | `dc_client_get_message(dc_client_t* client, dc_snowflake_t channel_id, dc_snowflake_t message_id, dc_message_t* message)` | `client`: Discord client, `channel_id`: Channel ID, `message_id`: Message ID, `message`: Output message (overwritten) | `dc_status_t`: `DC_OK` on success, error code on failure | Fetch message by ID |
 | `dc_client_edit_message_content(dc_client_t* client, dc_snowflake_t channel_id, dc_snowflake_t message_id, const char* content, dc_message_t* message)` | `client`: Discord client, `channel_id`: Channel ID, `message_id`: Message ID, `content`: Updated content, `message`: Output updated message (optional) | `dc_status_t`: `DC_OK` on success, error code on failure | Edit message content |
+| `dc_client_edit_message_payload(dc_client_t* client, dc_snowflake_t channel_id, dc_snowflake_t message_id, const dc_message_payload_t* payload, dc_message_t* message)` | `client`: Discord client, message identifiers, typed `payload`, optional parsed `message` output | `dc_status_t`: `DC_OK` on success, error code on failure | Edit a message using a validated typed payload |
+| `dc_client_edit_message_multipart(...)`, `dc_client_edit_message_payload_multipart(...)` | Message identifiers, raw or typed payload, one file buffer and metadata, optional message output | `dc_status_t`: `DC_OK` on success, error code on failure | Edit a message and upload/replace one multipart attachment |
 | `dc_client_delete_message(dc_client_t* client, dc_snowflake_t channel_id, dc_snowflake_t message_id)` | `client`: Discord client, `channel_id`: Channel ID, `message_id`: Message ID | `dc_status_t`: `DC_OK` on success, error code on failure | Delete message |
 | `dc_client_pin_message(dc_client_t* client, dc_snowflake_t channel_id, dc_snowflake_t message_id)` | `client`: Discord client, `channel_id`: Channel ID, `message_id`: Message ID | `dc_status_t`: `DC_OK` on success, error code on failure | Pin message |
 | `dc_client_unpin_message(dc_client_t* client, dc_snowflake_t channel_id, dc_snowflake_t message_id)` | `client`: Discord client, `channel_id`: Channel ID, `message_id`: Message ID | `dc_status_t`: `DC_OK` on success, error code on failure | Unpin message |
@@ -262,12 +272,81 @@ dc_status_t send_text_message(dc_client_t* client,
 }
 ```
 
+### Typed Message Payloads and Components V2
+
+The high-level payload API serializes through the existing low-level component/JSON implementation. It is additive: `dc_client_create_message_json`, interaction `_json` callbacks, and direct `dc_component_t` access remain available as escape hatches.
+
+`dc_message_payload_init_components_v2` sets `DC_MESSAGE_FLAG_IS_COMPONENTS_V2` automatically. Typed payloads default `allowed_mentions.parse` to an empty list, so Text Display mentions do not notify anyone unless the caller explicitly opts in. Serialization validates Discord's message composition rules, the 40-component total limit, Action Row/Section/Container nesting, component-specific limits, and unique nonzero `id`/`custom_id` values.
+
+```c
+#include "client/dc_client.h"
+#include "client/dc_components_v2.h"
+#include "client/dc_message_payload.h"
+
+dc_status_t send_typed_panel(dc_client_t* client, dc_snowflake_t channel_id) {
+    dc_message_payload_t payload;
+    dc_component_t text = {0};
+    dc_component_t row = {0};
+    dc_component_t button = {0};
+    dc_status_t st = dc_message_payload_init_components_v2(&payload);
+    if (st != DC_OK) return st;
+
+    st = dc_component_v2_text_display_init(&text, "# FishyDsLib\nTyped Components V2");
+    if (st == DC_OK) st = dc_message_payload_add_component_move(&payload, &text);
+    if (st == DC_OK) st = dc_component_v2_action_row_init(&row);
+    if (st == DC_OK) {
+        st = dc_component_v2_button_init(
+            &button, DC_BUTTON_STYLE_PRIMARY, "Ping", "demo:ping");
+    }
+    if (st == DC_OK) st = dc_component_v2_add_child_move(&row, &button);
+    if (st == DC_OK) st = dc_message_payload_add_component_move(&payload, &row);
+    if (st == DC_OK) {
+        st = dc_client_create_message_payload(client, channel_id, &payload, NULL);
+    }
+
+    dc_component_free(&button);
+    dc_component_free(&row);
+    dc_component_free(&text);
+    dc_message_payload_free(&payload);
+    return st;
+}
+```
+
+Move helpers transfer nested allocations only on success. A successfully moved source is reset and may safely be freed or initialized again.
+
+#### Payload API (`client/dc_message_payload.h`)
+
+| Function | Description |
+|----------|-------------|
+| `dc_message_payload_init`, `dc_message_payload_init_components_v2`, `dc_message_payload_free` | Manage standard or Components V2 payload lifetime |
+| `dc_message_payload_set_content` | Set standard content; rejected after Components V2 is enabled |
+| `dc_message_payload_set_flags`, `dc_message_payload_add_flags`, `dc_message_payload_enable_components_v2` | Manage message flags |
+| `dc_message_payload_allowed_mentions` | Access mention controls; defaults remain notification-safe |
+| `dc_message_payload_add_component_move` | Transfer a validated top-level component into the payload |
+| `dc_message_payload_add_upload` | Add typed `attachments[]` metadata matching a multipart `files[id]` upload and `attachment://filename` component reference |
+| `dc_message_payload_validate`, `dc_message_payload_to_json` | Validate or serialize without sending |
+
+#### Component Authoring API (`client/dc_components_v2.h`)
+
+| Function group | Description |
+|----------------|-------------|
+| `dc_component_v2_action_row_init`, `dc_component_v2_section_init`, `dc_component_v2_container_init` | Initialize layout components |
+| `dc_component_v2_text_display_init`, `dc_component_v2_thumbnail_init`, `dc_component_v2_media_gallery_init`, `dc_component_v2_file_init`, `dc_component_v2_separator_init` | Initialize content/layout components |
+| `dc_component_v2_button_init`, `dc_component_v2_link_button_init` | Initialize interaction and link buttons; premium monetization buttons are intentionally outside this bot-focused layer |
+| `dc_component_v2_string_select_init`, `dc_component_v2_auto_select_init` | Initialize String/User/Role/Mentionable/Channel Selects |
+| `dc_component_v2_add_child_move`, `dc_component_v2_set_accessory_move` | Compose valid Action Row, Section, and Container trees with ownership transfer |
+| `dc_component_v2_select_add_option`, `dc_component_v2_gallery_add_item`, `dc_component_v2_channel_select_add_channel_type` | Add typed collection items |
+| `dc_component_v2_set_id`, `dc_component_v2_set_disabled`, `dc_component_v2_set_placeholder`, `dc_component_v2_set_select_range`, `dc_component_v2_set_accent_color`, `dc_component_v2_set_spoiler` | Configure supported optional fields |
+| `dc_component_v2_validate` | Validate a component subtree before payload insertion or serialization |
+
 ### Guild Routes
 
 | Function | Parameters | Return Value | Description |
 |----------|------------|--------------|-------------|
 | `dc_client_get_guild_json(dc_client_t* client, dc_snowflake_t guild_id, dc_string_t* guild_json)` | `client`: Discord client, `guild_id`: Guild ID, `guild_json`: Output JSON string (overwritten) | `dc_status_t`: `DC_OK` on success, error code on failure | Fetch guild JSON |
 | `dc_client_get_guild(dc_client_t* client, dc_snowflake_t guild_id, dc_guild_t* guild)` | `client`: Discord client, `guild_id`: Guild ID, `guild`: Output guild (overwritten) | `dc_status_t`: `DC_OK` on success, error code on failure | Fetch guild as typed model |
+| `dc_client_get_guild_with_counts_json(dc_client_t* client, dc_snowflake_t guild_id, dc_string_t* guild_json)` | `client`: Discord client, `guild_id`: Guild ID, `guild_json`: Output JSON string (overwritten) | `dc_status_t`: `DC_OK` on success, error code on failure | Fetch guild JSON with Discord's approximate member/presence counts |
+| `dc_client_get_guild_with_counts(dc_client_t* client, dc_snowflake_t guild_id, dc_guild_t* guild)` | `client`: Discord client, `guild_id`: Guild ID, `guild`: Output guild (overwritten) | `dc_status_t`: `DC_OK` on success, error code on failure | Fetch typed guild with `with_counts=true` |
 | `dc_client_get_guild_channels_json(dc_client_t* client, dc_snowflake_t guild_id, dc_string_t* channels_json)` | `client`: Discord client, `guild_id`: Guild ID, `channels_json`: Output JSON string (overwritten) | `dc_status_t`: `DC_OK` on success, error code on failure | List guild channels JSON |
 | `dc_client_get_guild_channels(dc_client_t* client, dc_snowflake_t guild_id, dc_channel_list_t* channels)` | `client`: Discord client, `guild_id`: Guild ID, `channels`: Output channel list (overwritten) | `dc_status_t`: `DC_OK` on success, error code on failure | List guild channels as typed models |
 | `dc_client_modify_guild_json(dc_client_t* client, dc_snowflake_t guild_id, const char* json_body, dc_string_t* guild_json)` | `client`: Discord client, `guild_id`: Guild ID, `json_body`: JSON payload for `PATCH /guilds/{guild.id}`, `guild_json`: Output guild JSON (optional) | `dc_status_t`: `DC_OK` on success, error code on failure | Patch guild via JSON body |
@@ -314,17 +393,21 @@ dc_status_t send_text_message(dc_client_t* client,
 | `dc_client_create_message_command_simple(dc_client_t* client, dc_snowflake_t application_id, dc_snowflake_t guild_id, const char* name)` | `client`: Discord client, `application_id`: Application ID, `guild_id`: Guild ID for guild command (0 for global), `name`: Command name | `dc_status_t`: `DC_OK` on success, error code on failure | Create simple MESSAGE context command |
 | `dc_client_interaction_callback_json(dc_client_t* client, dc_snowflake_t interaction_id, const char* interaction_token, dc_interaction_callback_type_t callback_type, const char* data_json)` | `client`: Discord client, `interaction_id`: Interaction ID, `interaction_token`: Interaction token, `callback_type`: Interaction callback type, `data_json`: Raw JSON object for callback `data` (NULL to omit) | `dc_status_t`: `DC_OK` on success, error code on failure | Generic interaction callback helper for component/modal/defer flows |
 | `dc_client_interaction_respond_message_json(dc_client_t* client, dc_snowflake_t interaction_id, const char* interaction_token, const char* data_json)` | `client`: Discord client, `interaction_id`: Interaction ID, `interaction_token`: Interaction token, `data_json`: Raw callback data object for type 4 | `dc_status_t`: `DC_OK` on success, error code on failure | Respond with full message callback data (`type=4`) |
+| `dc_client_interaction_respond_message_payload(...)` | Interaction identifiers and typed `dc_message_payload_t` | `dc_status_t`: `DC_OK` on success, error code on failure | Respond with typed callback message data (`type=4`) |
 | `dc_client_interaction_defer_message(dc_client_t* client, dc_snowflake_t interaction_id, const char* interaction_token, int ephemeral)` | `client`: Discord client, `interaction_id`: Interaction ID, `interaction_token`: Interaction token, `ephemeral`: Set ephemeral flag for deferred response | `dc_status_t`: `DC_OK` on success, error code on failure | Defer response (`type=5`) |
 | `dc_client_interaction_defer_update(dc_client_t* client, dc_snowflake_t interaction_id, const char* interaction_token)` | `client`: Discord client, `interaction_id`: Interaction ID, `interaction_token`: Interaction token | `dc_status_t`: `DC_OK` on success, error code on failure | Defer component update (`type=6`) |
 | `dc_client_interaction_update_message_json(dc_client_t* client, dc_snowflake_t interaction_id, const char* interaction_token, const char* data_json)` | `client`: Discord client, `interaction_id`: Interaction ID, `interaction_token`: Interaction token, `data_json`: Raw callback data object for type 7 | `dc_status_t`: `DC_OK` on success, error code on failure | Update source message from component interaction (`type=7`) |
+| `dc_client_interaction_update_message_payload(...)` | Interaction identifiers and typed `dc_message_payload_t` | `dc_status_t`: `DC_OK` on success, error code on failure | Update the source message with typed callback data (`type=7`) |
 | `dc_client_interaction_show_modal_json(dc_client_t* client, dc_snowflake_t interaction_id, const char* interaction_token, const char* modal_json)` | `client`: Discord client, `interaction_id`: Interaction ID, `interaction_token`: Interaction token, `modal_json`: Raw callback data object for modal | `dc_status_t`: `DC_OK` on success, error code on failure | Open modal response (`type=9`) |
 | `dc_client_interaction_respond_message(dc_client_t* client, dc_snowflake_t interaction_id, const char* interaction_token, const char* content, int ephemeral)` | `client`: Discord client, `interaction_id`: Interaction ID, `interaction_token`: Interaction token, `content`: Message content, `ephemeral`: Non-zero to send ephemeral response | `dc_status_t`: `DC_OK` on success, error code on failure | Send initial interaction message response |
 | `dc_client_interaction_get_original_response_json(dc_client_t* client, dc_snowflake_t application_id, const char* interaction_token, dc_snowflake_t thread_id, dc_string_t* message_json)` | `client`: Discord client, `application_id`: Application ID, `interaction_token`: Interaction token, `thread_id`: Optional thread ID (0 to omit), `message_json`: Output message JSON | `dc_status_t`: `DC_OK` on success, error code on failure | Fetch the original interaction response message as raw JSON |
 | `dc_client_interaction_edit_original_response_json(dc_client_t* client, dc_snowflake_t application_id, const char* interaction_token, const char* json_body)` | `client`: Discord client, `application_id`: Application ID, `interaction_token`: Interaction token, `json_body`: Raw JSON body for webhook patch | `dc_status_t`: `DC_OK` on success, error code on failure | Edit original interaction response with full JSON payload |
+| `dc_client_interaction_edit_original_response_payload(...)` | Application/interaction identifiers and typed payload | `dc_status_t`: `DC_OK` on success, error code on failure | Edit original interaction response with a typed payload |
 | `dc_client_interaction_edit_original_response_multipart(dc_client_t* client, dc_snowflake_t application_id, const char* interaction_token, const char* payload_json, const void* file_data, size_t file_size, const char* filename, const char* content_type)` | `client`: Discord client, `application_id`: Application ID, `interaction_token`: Interaction token, `payload_json`: Multipart `payload_json` body, `file_data`: Uploaded file bytes, `file_size`: File size in bytes, `filename`: Uploaded filename, `content_type`: Optional upload content type | `dc_status_t`: `DC_OK` on success, error code on failure | Edit original interaction response with one uploaded file |
 | `dc_client_interaction_edit_original_response(dc_client_t* client, dc_snowflake_t application_id, const char* interaction_token, const char* content)` | `client`: Discord client, `application_id`: Application ID, `interaction_token`: Interaction token, `content`: New message content | `dc_status_t`: `DC_OK` on success, error code on failure | Edit original interaction response |
 | `dc_client_interaction_delete_original_response(dc_client_t* client, dc_snowflake_t application_id, const char* interaction_token)` | `client`: Discord client, `application_id`: Application ID, `interaction_token`: Interaction token | `dc_status_t`: `DC_OK` on success, error code on failure | Delete original interaction response |
 | `dc_client_interaction_create_followup_message_json(dc_client_t* client, dc_snowflake_t application_id, const char* interaction_token, const char* json_body, dc_snowflake_t* message_id)` | `client`: Discord client, `application_id`: Application ID, `interaction_token`: Interaction token, `json_body`: Raw JSON body for followup message, `message_id`: Optional output for created message ID | `dc_status_t`: `DC_OK` on success, error code on failure | Create follow-up message with full JSON payload |
+| `dc_client_interaction_create_followup_message_payload(...)` | Application/interaction identifiers, typed payload, optional message ID output | `dc_status_t`: `DC_OK` on success, error code on failure | Create a typed interaction follow-up message |
 | `dc_client_interaction_create_followup_message_multipart(dc_client_t* client, dc_snowflake_t application_id, const char* interaction_token, const char* payload_json, const void* file_data, size_t file_size, const char* filename, const char* content_type, dc_snowflake_t* message_id)` | `client`: Discord client, `application_id`: Application ID, `interaction_token`: Interaction token, `payload_json`: Multipart `payload_json` body, `file_data`: Uploaded file bytes, `file_size`: File size in bytes, `filename`: Uploaded filename, `content_type`: Optional upload content type, `message_id`: Optional output for created message ID | `dc_status_t`: `DC_OK` on success, error code on failure | Create a follow-up interaction message with one uploaded file |
 | `dc_client_interaction_create_followup_message(dc_client_t* client, dc_snowflake_t application_id, const char* interaction_token, const char* content, int ephemeral, dc_snowflake_t* message_id)` | `client`: Discord client, `application_id`: Application ID, `interaction_token`: Interaction token, `content`: Message content, `ephemeral`: Non-zero to send ephemeral response, `message_id`: Optional output for created followup message ID | `dc_status_t`: `DC_OK` on success, error code on failure | Create follow-up message |
 | `dc_client_interaction_get_followup_message_json(dc_client_t* client, dc_snowflake_t application_id, const char* interaction_token, dc_snowflake_t message_id, dc_snowflake_t thread_id, dc_string_t* message_json)` | `client`: Discord client, `application_id`: Application ID, `interaction_token`: Interaction token, `message_id`: Follow-up message ID, `thread_id`: Optional thread ID (0 to omit), `message_json`: Output message JSON | `dc_status_t`: `DC_OK` on success, error code on failure | Fetch a follow-up interaction message as raw JSON |
@@ -496,7 +579,7 @@ Notes:
 | Function | Parameters | Return Value | Description |
 |----------|------------|--------------|-------------|
 | `dc_client_update_presence(dc_client_t* client, const char* status, const char* activity_name, int activity_type)` | `client`: Discord client, `status`: Status string ("online", "idle", "dnd", "invisible"), `activity_name`: Activity name (optional), `activity_type`: Activity type (0=playing, 1=streaming, 2=listening, 3=watching, 5=competing) | `dc_status_t`: `DC_OK` on success, error code on failure | Send gateway presence update |
-| `dc_client_request_guild_members(dc_client_t* client, dc_snowflake_t guild_id, const char* query, uint32_t limit, int presences, const dc_snowflake_t* user_ids, size_t user_id_count, const char* nonce)` | `client`: Discord client, `guild_id`: Guild ID, `query`: Username prefix query, or "" for all members (mutually exclusive with user_ids), `limit`: Max members for query mode, `presences`: Non-zero to request presence objects, `user_ids`: Optional user IDs (mutually exclusive with query), `user_id_count`: Number of user IDs, `nonce`: Optional nonce (max 32 bytes) | `dc_status_t`: `DC_OK` on success, error code on failure | Send op 8 member request |
+| `dc_client_request_guild_members(dc_client_t* client, dc_snowflake_t guild_id, const char* query, uint32_t limit, int presences, const dc_snowflake_t* user_ids, size_t user_id_count, const char* nonce)` | `client`: Discord client, `guild_id`: Guild ID, `query`: Username prefix query, or "" for all members (mutually exclusive with user_ids), `limit`: Max 100 for prefix queries, `presences`: Non-zero to request presence objects (requires `DC_INTENT_GUILD_PRESENCES`), `user_ids`: Optional user IDs (max 100, mutually exclusive with query), `user_id_count`: Number of user IDs, `nonce`: Optional nonce (max 32 bytes) | `dc_status_t`: `DC_OK` on success, error code on failure | Send op 8 member request; requesting all members requires `DC_INTENT_GUILD_MEMBERS` |
 | `dc_client_request_soundboard_sounds(dc_client_t* client, const dc_snowflake_t* guild_ids, size_t guild_id_count)` | `client`: Discord client, `guild_ids`: Guild ID array, `guild_id_count`: Number of guild IDs | `dc_status_t`: `DC_OK` on success, error code on failure | Send op 31 soundboard request |
 | `dc_client_update_voice_state(dc_client_t* client, dc_snowflake_t guild_id, dc_snowflake_t channel_id, int self_mute, int self_deaf)` | `client`: Discord client, `guild_id`: Guild ID, `channel_id`: Voice channel ID, or 0 to disconnect, `self_mute`: Non-zero to self-mute, `self_deaf`: Non-zero to self-deafen | `dc_status_t`: `DC_OK` on success, error code on failure | Send op 4 voice state update |
 
@@ -917,7 +1000,7 @@ Use this router setup with client config like:
 | `dc_gateway_client_process(dc_gateway_client_t* client, uint32_t timeout_ms)` | `client`: Gateway client, `timeout_ms`: Timeout in milliseconds (0 for non-blocking) | `dc_status_t`: `DC_OK` on success, error code on failure | Process one loop slice, dispatch callbacks, maintain heartbeat/reconnect |
 | `dc_gateway_client_get_state(const dc_gateway_client_t* client, dc_gateway_state_t* state)` | `client`: Gateway client, `state`: Pointer to store current state | `dc_status_t`: `DC_OK` on success, error code on failure | Query connection state |
 | `dc_gateway_client_update_presence(dc_gateway_client_t* client, const char* status, const char* activity_name, int activity_type)` | `client`: Gateway client, `status`: Status string ("online", "idle", "dnd", "invisible"), `activity_name`: Activity name (optional), `activity_type`: Activity type (0=playing, 1=streaming, 2=listening, 3=watching, 5=competing) | `dc_status_t`: `DC_OK` on success, error code on failure | Send op 3 presence payload |
-| `dc_gateway_client_request_guild_members(dc_gateway_client_t* client, dc_snowflake_t guild_id, const char* query, uint32_t limit, int presences, const dc_snowflake_t* user_ids, size_t user_id_count, const char* nonce)` | `client`: Gateway client, `guild_id`: Guild ID, `query`: Username prefix query, or "" for all members (mutually exclusive with user_ids), `limit`: Max members for query mode (required with query), `presences`: Non-zero to request presence objects, `user_ids`: Optional list of user IDs to fetch (mutually exclusive with query), `user_id_count`: Number of entries in user_ids, `nonce`: Optional nonce (max 32 bytes) | `dc_status_t`: `DC_OK` on success, error code on failure | Send op 8 member request |
+| `dc_gateway_client_request_guild_members(dc_gateway_client_t* client, dc_snowflake_t guild_id, const char* query, uint32_t limit, int presences, const dc_snowflake_t* user_ids, size_t user_id_count, const char* nonce)` | `client`: Gateway client, `guild_id`: Guild ID, `query`: Username prefix query, or "" for all members (mutually exclusive with user_ids), `limit`: Max 100 for prefix queries, `presences`: Non-zero to request presence objects (requires `DC_INTENT_GUILD_PRESENCES`), `user_ids`: Optional list of user IDs (max 100, mutually exclusive with query), `user_id_count`: Number of entries in user_ids, `nonce`: Optional nonce (max 32 bytes) | `dc_status_t`: `DC_OK` on success, error code on failure | Send op 8 member request; requesting all members requires `DC_INTENT_GUILD_MEMBERS` |
 | `dc_gateway_client_request_soundboard_sounds(dc_gateway_client_t* client, const dc_snowflake_t* guild_ids, size_t guild_id_count)` | `client`: Gateway client, `guild_ids`: Guild ID array, `guild_id_count`: Number of guild IDs | `dc_status_t`: `DC_OK` on success, error code on failure | Send op 31 soundboard request |
 | `dc_gateway_client_update_voice_state(dc_gateway_client_t* client, dc_snowflake_t guild_id, dc_snowflake_t channel_id, int self_mute, int self_deaf)` | `client`: Gateway client, `guild_id`: Guild ID, `channel_id`: Channel ID, or 0 to disconnect, `self_mute`: Non-zero to self-mute, `self_deaf`: Non-zero to self-deafen | `dc_status_t`: `DC_OK` on success, error code on failure | Send op 4 voice-state update |
 
@@ -960,6 +1043,8 @@ Use this router setup with client config like:
 | `dc_gateway_message_delete_bulk_free(dc_gateway_message_delete_bulk_t* bulk_delete)` | `bulk_delete`: MESSAGE_DELETE_BULK wrapper to free | `void` | Free `MESSAGE_DELETE_BULK` wrapper |
 | `dc_gateway_event_parse_message_delete_bulk(const char* event_data, dc_gateway_message_delete_bulk_t* bulk_delete)` | `event_data`: MESSAGE_DELETE_BULK JSON data, `bulk_delete`: Output wrapper to populate | `dc_status_t`: `DC_OK` on success, error code on failure | Parse `MESSAGE_DELETE_BULK` payload |
 | `dc_gateway_event_parse_interaction_create(const char* event_data, dc_interaction_t* interaction)` | `event_data`: INTERACTION_CREATE JSON data, `interaction`: Output interaction model to populate | `dc_status_t`: `DC_OK` on success, error code on failure | Parse typed `INTERACTION_CREATE` payload (command/component/modal with raw JSON capture for complex sub-objects) |
+
+`dc_interaction_data_t` preserves Discord's two different `data.id` wire types: `id` is the optional snowflake used by application-command interactions, while `component_id` is the optional 32-bit integer assigned to message/modal components. Complex command `options`/`resolved`, select `values`, and modal `components` remain available through `*_json` fields (`has_options`, `has_resolved`, `has_values`, and `has_components`) until their dedicated high-level models are added.
 
 ## 6) JSON Helpers
 
@@ -1087,9 +1172,9 @@ Use this router setup with client config like:
 | `dc_user_from_json(const char* json_data, dc_user_t* user)` | `json_data`: JSON text to parse, `user`: Output user struct to populate | `dc_status_t`: `DC_OK` on success, error code on failure | Parse user from JSON text |
 | `dc_user_to_json(const dc_user_t* user, dc_string_t* json_result)` | `user`: User struct to serialize, `json_result`: Output string for JSON | `dc_status_t`: `DC_OK` on success, error code on failure | Serialize user to JSON text |
 | `dc_user_get_mention(const dc_user_t* user, dc_string_t* mention)` | `user`: User to build mention for, `mention`: Output string for mention | `dc_status_t`: `DC_OK` on success, error code on failure | Build `<@id>` mention string for user |
-| `dc_user_get_avatar_url(const dc_user_t* user, uint16_t size, const char* format, dc_string_t* url)` | `user`: User to build URL for, `size`: Image size (power of 2, 16-4096), `format`: Image format ("png", "jpg", "webp", "gif"), `url`: Output string for URL | `dc_status_t`: `DC_OK` on success, error code on failure | Build user avatar CDN URL |
-| `dc_user_get_default_avatar_url(const dc_user_t* user, uint16_t size, dc_string_t* url)` | `user`: User to build URL for, `size`: Image size (power of 2, 16-4096), `url`: Output string for URL | `dc_status_t`: `DC_OK` on success, error code on failure | Build default avatar URL |
-| `dc_user_get_banner_url(const dc_user_t* user, uint16_t size, const char* format, dc_string_t* url)` | `user`: User to build URL for, `size`: Image size (power of 2, 16-4096), `format`: Image format ("png", "jpg", "webp", "gif"), `url`: Output string for URL | `dc_status_t`: `DC_OK` on success, error code on failure | Build banner URL |
+| `dc_user_get_avatar_url(const dc_user_t* user, unsigned int size, const char* format, dc_string_t* url)` | `user`: User to build URL for, `size`: Image size (power of 2, 16-4096), `format`: Image format ("png", "jpg", "webp", "gif"), `url`: Output string for URL | `dc_status_t`: `DC_OK` on success, error code on failure | Build user avatar CDN URL |
+| `dc_user_get_default_avatar_url(const dc_user_t* user, unsigned int size, dc_string_t* url)` | `user`: User to build URL for, `size`: Image size (power of 2, 16-4096), `url`: Output string for URL | `dc_status_t`: `DC_OK` on success, error code on failure | Build default avatar URL |
+| `dc_user_get_banner_url(const dc_user_t* user, unsigned int size, const char* format, dc_string_t* url)` | `user`: User to build URL for, `size`: Image size (power of 2, 16-4096), `format`: Image format ("png", "jpg", "webp", "gif"), `url`: Output string for URL | `dc_status_t`: `DC_OK` on success, error code on failure | Build banner URL |
 | `dc_user_has_flag(const dc_user_t* user, dc_user_flag_t flag)` | `user`: User to check, `flag`: Flag to test | `int`: 1 if user has flag, 0 otherwise | Test user bitflag |
 | `dc_user_get_display_name(const dc_user_t* user)` | `user`: User to get display name for | `const char*`: Display name string | Choose display name fallback (`global_name` then `username`) |
 

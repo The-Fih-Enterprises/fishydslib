@@ -1,0 +1,36 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+
+if(@FISHYDS_PACKAGE_NEEDS_CURL_TARGET@)
+    find_dependency(CURL)
+endif()
+
+if(@FISHYDS_PACKAGE_NEEDS_ZLIB_TARGET@)
+    find_dependency(ZLIB)
+endif()
+
+if(@FISHYDS_PACKAGE_USES_PKGCONFIG_LIBWEBSOCKETS@
+   OR @FISHYDS_PACKAGE_USES_PKGCONFIG_YYJSON@
+   OR @FISHYDS_PACKAGE_USES_PKGCONFIG_GLIB@)
+    find_dependency(PkgConfig)
+endif()
+
+if(@FISHYDS_PACKAGE_USES_PKGCONFIG_LIBWEBSOCKETS@)
+    pkg_check_modules(LIBWEBSOCKETS REQUIRED IMPORTED_TARGET libwebsockets)
+elseif(@FISHYDS_PACKAGE_USES_CONFIG_LIBWEBSOCKETS@)
+    find_dependency(libwebsockets CONFIG)
+endif()
+
+if(@FISHYDS_PACKAGE_USES_PKGCONFIG_YYJSON@)
+    pkg_check_modules(YYJSON REQUIRED IMPORTED_TARGET yyjson)
+elseif(@FISHYDS_PACKAGE_USES_CONFIG_YYJSON@)
+    find_dependency(yyjson CONFIG)
+endif()
+
+if(@FISHYDS_PACKAGE_USES_PKGCONFIG_GLIB@)
+    pkg_check_modules(GLIB REQUIRED IMPORTED_TARGET glib-2.0)
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/fishydslibTargets.cmake")
+check_required_components(fishydslib)

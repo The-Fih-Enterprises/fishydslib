@@ -21,6 +21,7 @@ void test_parse_message_with_documented_extended_fields(void);
 void test_gateway_event_kind_includes_interaction_create(void);
 void test_parse_interaction_create_application_command(void);
 void test_parse_interaction_create_component_dm(void);
+void test_parse_interaction_create_modal_submit(void);
 
 int main(void) {
     printf("Running Gateway Events Expansion tests...\n\n");
@@ -44,6 +45,7 @@ int main(void) {
     test_gateway_event_kind_includes_interaction_create();
     test_parse_interaction_create_application_command();
     test_parse_interaction_create_component_dm();
+    test_parse_interaction_create_modal_submit();
 
     printf("\n=== Gateway Events Expansion Test Summary ===\n");
     printf("Total tests: %d\n", test_count);

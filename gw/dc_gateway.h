@@ -230,6 +230,9 @@ dc_status_t dc_gateway_client_update_presence(dc_gateway_client_t* client,
  * @param user_id_count Number of entries in user_ids
  * @param nonce Optional nonce (max 32 bytes)
  * @return DC_OK on success, error code on failure
+ * @note Prefix queries are limited to 100 members. Requesting all members
+ * requires DC_INTENT_GUILD_MEMBERS, and requesting presences requires
+ * DC_INTENT_GUILD_PRESENCES.
  */
 dc_status_t dc_gateway_client_request_guild_members(dc_gateway_client_t* client,
                                                     dc_snowflake_t guild_id,

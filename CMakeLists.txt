@@ -102,9 +102,9 @@ set(CMAKE_C_EXTENSIONS OFF)
 # Build options
 option(FISHYDS_ENABLE_SANITIZERS "Enable AddressSanitizer and UBSan" OFF)
 option(FISHYDS_ENABLE_TESTS "Build tests" ON)
-option(FISHYDS_ENABLE_EXAMPLES "Build examples" ON)
-option(FISHYDS_ENABLE_BENCHMARKS "Build benchmarks" ON)
-option(FISHYDS_USE_GLIB_ALLOC "Use GLib allocators for dc_alloc" ON)
+option(FISHYDS_ENABLE_EXAMPLES "Build examples" OFF)
+option(FISHYDS_ENABLE_BENCHMARKS "Build benchmarks" OFF)
+option(FISHYDS_USE_GLIB_ALLOC "Use GLib allocators for dc_alloc" OFF)
 
 include(CheckCCompilerFlag)
 
@@ -268,15 +268,21 @@ set(FISHYDS_SOURCES
     # Client
     client/dc_client.c
     client/dc_commands.c
+    client/dc_components_v2.c
+    client/dc_message_payload.c
 )
 
 # Create static library
 add_library(discordc STATIC ${FISHYDS_SOURCES})
+add_library(fishydslib::discordc ALIAS discordc)
 
 # Apply compile flags
 target_compile_options(discordc PRIVATE ${FISHYDS_COMPILE_FLAGS})
 if(FISHYDS_ENABLE_SANITIZERS AND FISHYDS_LINK_FLAGS)
-    target_link_options(discordc PRIVATE ${FISHYDS_LINK_FLAGS})
+    # A static archive does not perform a link step of its own. Consumers must
+    # receive sanitizer runtime options when the archive contains instrumented
+    # objects, including through the installed CMake target.
+    target_link_options(discordc INTERFACE ${FISHYDS_LINK_FLAGS})
 endif()
 if(UNIX)
     target_compile_definitions(discordc PRIVATE _POSIX_C_SOURCE=200809L)
@@ -304,6 +310,11 @@ target_include_directories(discordc
     $<INSTALL_INTERFACE:include/fishydslib>
 )
 
+# Enable CTest before adding optional example self-tests.
+if(FISHYDS_ENABLE_TESTS)
+    enable_testing()
+endif()
+
 # Examples
 if(FISHYDS_ENABLE_EXAMPLES)
     set(_ex_dir "${CMAKE_CURRENT_SOURCE_DIR}/examples")
@@ -316,7 +327,6 @@ endif()
 
 # Tests
 if(FISHYDS_ENABLE_TESTS)
-    enable_testing()
     add_subdirectory(tests)
 endif()
 
@@ -335,11 +345,14 @@ install(TARGETS discordc
     INCLUDES DESTINATION include
 )
 
-# Install headers
-install(DIRECTORY core/ json/ http/ gw/ model/ client/
-    DESTINATION include/fishydslib
-    FILES_MATCHING PATTERN "*.h"
-)
+# Install headers while preserving the directory prefixes used by public
+# includes (for example, "core/dc_status.h" and "model/dc_user.h").
+foreach(_fishyds_header_dir core json http gw model client)
+    install(DIRECTORY "${_fishyds_header_dir}/"
+        DESTINATION "include/fishydslib/${_fishyds_header_dir}"
+        FILES_MATCHING PATTERN "*.h"
+    )
+endforeach()
 
 # Export configuration
 install(EXPORT fishydslibTargets
@@ -350,6 +363,49 @@ install(EXPORT fishydslibTargets
 
 # Create config file
 include(CMakePackageConfigHelpers)
+
+set(FISHYDS_PACKAGE_NEEDS_CURL_TARGET OFF)
+if(TARGET CURL::libcurl)
+    set(FISHYDS_PACKAGE_NEEDS_CURL_TARGET ON)
+endif()
+
+set(FISHYDS_PACKAGE_NEEDS_ZLIB_TARGET OFF)
+if(TARGET ZLIB::ZLIB)
+    set(FISHYDS_PACKAGE_NEEDS_ZLIB_TARGET ON)
+endif()
+
+set(FISHYDS_PACKAGE_USES_PKGCONFIG_LIBWEBSOCKETS OFF)
+if(TARGET PkgConfig::LIBWEBSOCKETS)
+    set(FISHYDS_PACKAGE_USES_PKGCONFIG_LIBWEBSOCKETS ON)
+endif()
+
+set(FISHYDS_PACKAGE_USES_CONFIG_LIBWEBSOCKETS OFF)
+if(DEFINED FISHYDS_LIBWEBSOCKETS_TARGET AND FISHYDS_LIBWEBSOCKETS_TARGET)
+    set(FISHYDS_PACKAGE_USES_CONFIG_LIBWEBSOCKETS ON)
+endif()
+
+set(FISHYDS_PACKAGE_USES_PKGCONFIG_YYJSON OFF)
+if(TARGET PkgConfig::YYJSON)
+    set(FISHYDS_PACKAGE_USES_PKGCONFIG_YYJSON ON)
+endif()
+
+set(FISHYDS_PACKAGE_USES_CONFIG_YYJSON OFF)
+if((DEFINED FISHYDS_YYJSON_TARGET AND FISHYDS_YYJSON_TARGET)
+   OR (DEFINED FISHYDS_YYJSON_FETCHED_TARGET AND FISHYDS_YYJSON_FETCHED_TARGET))
+    set(FISHYDS_PACKAGE_USES_CONFIG_YYJSON ON)
+endif()
+
+set(FISHYDS_PACKAGE_USES_PKGCONFIG_GLIB OFF)
+if(TARGET PkgConfig::GLIB)
+    set(FISHYDS_PACKAGE_USES_PKGCONFIG_GLIB ON)
+endif()
+
+configure_package_config_file(
+    cmake/fishydslibConfig.cmake.in
+    "${CMAKE_CURRENT_BINARY_DIR}/fishydslibConfig.cmake"
+    INSTALL_DESTINATION lib/cmake/fishydslib
+)
+
 write_basic_package_version_file(
     fishydslibConfigVersion.cmake
     VERSION ${PROJECT_VERSION}
@@ -357,6 +413,7 @@ write_basic_package_version_file(
 )
 
 install(FILES
+    ${CMAKE_CURRENT_BINARY_DIR}/fishydslibConfig.cmake
     ${CMAKE_CURRENT_BINARY_DIR}/fishydslibConfigVersion.cmake
     DESTINATION lib/cmake/fishydslib
 )

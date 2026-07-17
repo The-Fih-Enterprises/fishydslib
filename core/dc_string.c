@@ -70,6 +70,53 @@ static dc_status_t dc_string_ensure_capacity(dc_string_t* str, size_t min_capaci
     return DC_OK;
 }
 
+static int dc_string_buffer_offset(const dc_string_t* str, const char* data,
+                                   size_t* offset) {
+    if (!str || !str->data || !data || str->capacity == 0) return 0;
+
+    uintptr_t base = (uintptr_t)(const void*)str->data;
+    uintptr_t address = (uintptr_t)(const void*)data;
+    if (address < base || address - base >= str->capacity) return 0;
+
+    if (offset) *offset = (size_t)(address - base);
+    return 1;
+}
+
+static dc_status_t dc_string_format_alloc(const char* format, va_list args,
+                                          char** buffer, size_t* length)
+    DC_PRINTF_LIKE(1, 0);
+
+static dc_status_t dc_string_format_alloc(const char* format, va_list args,
+                                          char** buffer, size_t* length) {
+    if (!format || !buffer || !length) return DC_ERROR_NULL_POINTER;
+    *buffer = NULL;
+    *length = 0;
+
+    va_list args_copy;
+    va_copy(args_copy, args);
+    int required = vsnprintf(NULL, (size_t)0, format, args_copy);
+    va_end(args_copy);
+    if (required < 0) return DC_ERROR_INVALID_FORMAT;
+
+    size_t needed = (size_t)required;
+    if (needed == SIZE_MAX) return DC_ERROR_INVALID_PARAM;
+
+    char* formatted = dc_alloc(needed + 1);
+    if (!formatted) return DC_ERROR_OUT_OF_MEMORY;
+
+    va_copy(args_copy, args);
+    int written = vsnprintf(formatted, needed + 1, format, args_copy);
+    va_end(args_copy);
+    if (written < 0 || (size_t)written != needed) {
+        dc_free(formatted);
+        return DC_ERROR_INVALID_FORMAT;
+    }
+
+    *buffer = formatted;
+    *length = needed;
+    return DC_OK;
+}
+
 dc_status_t dc_string_init(dc_string_t* str) {
     if (!str) return DC_ERROR_NULL_POINTER;
 
@@ -207,13 +254,9 @@ dc_status_t dc_string_append_buffer(dc_string_t* str, const char* data, size_t l
     size_t offset = 0;
 
     /* Detect if source buffer overlaps with destination buffer */
-    if (str->data && data && str->capacity > 0) {
-        const char* start = str->data;
-        const char* end = str->data + str->capacity;
-        if (data >= start && data < end) {
-            overlap = 1;
-            offset = (size_t)(data - start);
-        }
+    if (dc_string_buffer_offset(str, data, &offset)) {
+        if (length > str->capacity - offset) return DC_ERROR_INVALID_PARAM;
+        overlap = 1;
     }
 
     /* Ensure capacity before copying (may reallocate and move str->data) */
@@ -259,62 +302,75 @@ dc_status_t dc_string_append_vprintf(dc_string_t* str, const char* format, va_li
         return DC_ERROR_INVALID_PARAM;
     }
 
-    va_list args_copy;
-    va_copy(args_copy, args);
-    int required = vsnprintf(NULL, (size_t)0, format, args_copy);
-    va_end(args_copy);
-
-    if (required < 0) return DC_ERROR_INVALID_FORMAT;
-
-    size_t needed = (size_t)required;
-    if (needed > SIZE_MAX - str->length - 1) {
-        return DC_ERROR_INVALID_PARAM;
-    }
-
-    dc_status_t status = dc_string_ensure_capacity(str, str->length + needed + 1);
+    char* formatted = NULL;
+    size_t length = 0;
+    dc_status_t status = dc_string_format_alloc(format, args, &formatted, &length);
     if (status != DC_OK) return status;
 
-    va_copy(args_copy, args);
-    int written = vsnprintf(str->data + str->length, needed + 1, format, args_copy);
-    va_end(args_copy);
-
-    if (written < 0 || (size_t)written != needed) return DC_ERROR_INVALID_FORMAT;
-
-    str->length += (size_t)written;
-    return DC_OK;
+    status = dc_string_append_buffer(str, formatted, length);
+    dc_free(formatted);
+    return status;
 }
 
 dc_status_t dc_string_set_cstr(dc_string_t* str, const char* cstr) {
     if (!str) return DC_ERROR_NULL_POINTER;
-    dc_status_t status = dc_string_clear(str);
-    if (status != DC_OK) return status;
-    if (!cstr) return DC_OK;
-    return dc_string_append_buffer(str, cstr, strlen(cstr));
+    return dc_string_set_buffer(str, cstr, cstr ? strlen(cstr) : 0);
 }
 
 dc_status_t dc_string_set_buffer(dc_string_t* str, const char* data, size_t length) {
     if (!str || (!data && length > 0)) return DC_ERROR_NULL_POINTER;
-    dc_status_t status = dc_string_clear(str);
+    if ((str->capacity == 0 && str->length > 0) ||
+        (str->capacity > 0 && str->length >= str->capacity)) {
+        return DC_ERROR_INVALID_PARAM;
+    }
+    if (length == 0) {
+        str->length = 0;
+        if (str->data) str->data[0] = '\0';
+        return DC_OK;
+    }
+    if (length == SIZE_MAX) return DC_ERROR_INVALID_PARAM;
+
+    size_t offset = 0;
+    int overlap = dc_string_buffer_offset(str, data, &offset);
+    if (overlap && length > str->capacity - offset) {
+        return DC_ERROR_INVALID_PARAM;
+    }
+
+    dc_status_t status = dc_string_ensure_capacity(str, length + 1);
     if (status != DC_OK) return status;
-    return dc_string_append_buffer(str, data, length);
+
+    if (length > 0) {
+        const char* source = overlap ? str->data + offset : data;
+        if (overlap) {
+            memmove(str->data, source, length);
+        } else {
+            memcpy(str->data, source, length);
+        }
+    }
+    if (str->data) str->data[length] = '\0';
+    str->length = length;
+    return DC_OK;
 }
 
 dc_status_t dc_string_printf(dc_string_t* str, const char* format, ...) {
     if (!str || !format) return DC_ERROR_NULL_POINTER;
-    dc_status_t status = dc_string_clear(str);
-    if (status != DC_OK) return status;
     va_list args;
     va_start(args, format);
-    status = dc_string_append_vprintf(str, format, args);
+    dc_status_t status = dc_string_vprintf(str, format, args);
     va_end(args);
     return status;
 }
 
 dc_status_t dc_string_vprintf(dc_string_t* str, const char* format, va_list args) {
     if (!str || !format) return DC_ERROR_NULL_POINTER;
-    dc_status_t status = dc_string_clear(str);
+    char* formatted = NULL;
+    size_t length = 0;
+    dc_status_t status = dc_string_format_alloc(format, args, &formatted, &length);
     if (status != DC_OK) return status;
-    return dc_string_append_vprintf(str, format, args);
+
+    status = dc_string_set_buffer(str, formatted, length);
+    dc_free(formatted);
+    return status;
 }
 
 size_t dc_string_capacity(const dc_string_t* str) {

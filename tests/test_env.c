@@ -102,12 +102,20 @@ int test_env_main(void) {
     TEST_ASSERT_STR_EQ("a\n\t\\b", dc_string_cstr(&out), "ESCAPES unescaped");
 
     /* Tilde expansion for file paths */
-    const char* old_home = getenv("HOME");
+    dc_string_t saved_home;
+    const char* current_home = getenv("HOME");
+    const int had_home = (current_home != NULL);
+    TEST_ASSERT_EQ(DC_OK, dc_string_init(&saved_home), "initialize HOME snapshot");
+    if (had_home) {
+        TEST_ASSERT_EQ(DC_OK, dc_string_set_cstr(&saved_home, current_home),
+                       "copy HOME before mutating process environment");
+    }
     env_set("HOME", tmp_dir);
     TEST_ASSERT_EQ(DC_OK, dc_env_get_from_file("~/.env", "SIMPLE", 0u, &out), "tilde path expansion");
     TEST_ASSERT_STR_EQ("hello", dc_string_cstr(&out), "tilde SIMPLE value");
-    if (old_home) env_set("HOME", old_home);
+    if (had_home) env_set("HOME", dc_string_cstr(&saved_home));
     else env_unset("HOME");
+    dc_string_free(&saved_home);
 
     /* Auto search: walk up from nested dirs */
     char nested_a[1024];
@@ -166,6 +174,15 @@ int test_env_main(void) {
     TEST_ASSERT_STR_EQ("new", getenv("DC_ENV_TEST_KEEP"), "load override existing");
     TEST_ASSERT_NOT_NULL(getenv("DC_ENV_TEST_EMPTY"), "load sets empty when allowed");
     TEST_ASSERT_STR_EQ("", getenv("DC_ENV_TEST_EMPTY"), "load empty value");
+
+    env_unset("DC_ENV_TEST_ONE");
+    env_unset("DC_ENV_TEST_KEEP");
+    env_unset("DC_ENV_TEST_EMPTY");
+    TEST_ASSERT_EQ(0, unlink(env_path), "remove temporary dotenv file");
+    TEST_ASSERT_EQ(0, rmdir(nested_c), "remove deepest temporary directory");
+    TEST_ASSERT_EQ(0, rmdir(nested_b), "remove middle temporary directory");
+    TEST_ASSERT_EQ(0, rmdir(nested_a), "remove first temporary directory");
+    TEST_ASSERT_EQ(0, rmdir(tmp_dir), "remove temporary environment root");
 
 #else
     /* Non-POSIX: basic process env test only. */

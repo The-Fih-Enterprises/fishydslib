@@ -28,7 +28,11 @@ struct dc_client {
     dc_log_level_t log_level;
 };
 
-static void dc_client_log(const dc_client_t* client, dc_log_level_t level, const char* fmt, ...) {
+static void dc_client_log(const dc_client_t* client, dc_log_level_t level,
+                          const char* fmt, ...) DC_PRINTF_LIKE(3, 4);
+
+static void dc_client_log(const dc_client_t* client, dc_log_level_t level,
+                          const char* fmt, ...) {
     if (!client || !client->log_callback) return;
     if (level > client->log_level) return;
     char buf[512];
@@ -51,6 +55,19 @@ static void dc_client_log(const dc_client_t* client, dc_log_level_t level, const
     va_end(args);
     client->log_callback(level, heap_buf, client->log_user_data);
     dc_free(heap_buf);
+}
+
+static const char* dc_client_http_method_name(dc_http_method_t method) {
+    switch (method) {
+        case DC_HTTP_GET: return "GET";
+        case DC_HTTP_POST: return "POST";
+        case DC_HTTP_PUT: return "PUT";
+        case DC_HTTP_PATCH: return "PATCH";
+        case DC_HTTP_DELETE: return "DELETE";
+        case DC_HTTP_HEAD: return "HEAD";
+        case DC_HTTP_OPTIONS: return "OPTIONS";
+        default: return "UNKNOWN";
+    }
 }
 
 static dc_status_t dc_client_double_ms_to_u32(double val, uint32_t* out) {
@@ -413,9 +430,34 @@ static dc_status_t dc_client_execute_json_request(dc_client_t* client,
         if (st != DC_OK) goto cleanup;
     }
 
+    dc_client_log(client, DC_LOG_TRACE, "REST %s %s",
+                  dc_client_http_method_name(method), path);
     st = dc_rest_execute(client->rest, &req, out_resp);
+    if (st != DC_OK) {
+        if (out_resp->http.status_code > 0) {
+            dc_client_log(client, DC_LOG_WARN,
+                          "REST %s %s -> %ld (%s): %.400s",
+                          dc_client_http_method_name(method), path,
+                          out_resp->http.status_code, dc_status_string(st),
+                          dc_string_cstr(&out_resp->http.body));
+        } else {
+            dc_client_log(client, DC_LOG_WARN, "REST %s %s failed: %s",
+                          dc_client_http_method_name(method), path,
+                          dc_status_string(st));
+        }
+    }
     if (st != DC_OK) goto cleanup;
+    dc_client_log(client, DC_LOG_TRACE,
+                  "REST %s %s -> %ld (%zu bytes)",
+                  dc_client_http_method_name(method), path,
+                  out_resp->http.status_code,
+                  dc_string_length(&out_resp->http.body));
     if (out_resp->http.status_code < 200 || out_resp->http.status_code >= 300) {
+        dc_client_log(client, DC_LOG_WARN,
+                      "REST %s %s -> %ld: %.400s",
+                      dc_client_http_method_name(method), path,
+                      out_resp->http.status_code,
+                      dc_string_cstr(&out_resp->http.body));
         st = dc_status_from_http(out_resp->http.status_code);
     }
 
@@ -483,9 +525,36 @@ static dc_status_t dc_client_execute_multipart_request(dc_client_t* client,
         if (st != DC_OK) goto cleanup_multipart_request;
     }
 
+    dc_client_log(client, DC_LOG_TRACE,
+                  "REST multipart %s %s (%zu-byte file %s)",
+                  dc_client_http_method_name(method), path, file_size, filename);
     st = dc_rest_execute(client->rest, &req, out_resp);
+    if (st != DC_OK) {
+        if (out_resp->http.status_code > 0) {
+            dc_client_log(client, DC_LOG_WARN,
+                          "REST multipart %s %s -> %ld (%s): %.400s",
+                          dc_client_http_method_name(method), path,
+                          out_resp->http.status_code, dc_status_string(st),
+                          dc_string_cstr(&out_resp->http.body));
+        } else {
+            dc_client_log(client, DC_LOG_WARN,
+                          "REST multipart %s %s failed: %s",
+                          dc_client_http_method_name(method), path,
+                          dc_status_string(st));
+        }
+    }
     if (st != DC_OK) goto cleanup_multipart_request;
+    dc_client_log(client, DC_LOG_TRACE,
+                  "REST multipart %s %s -> %ld (%zu bytes)",
+                  dc_client_http_method_name(method), path,
+                  out_resp->http.status_code,
+                  dc_string_length(&out_resp->http.body));
     if (out_resp->http.status_code < 200 || out_resp->http.status_code >= 300) {
+        dc_client_log(client, DC_LOG_WARN,
+                      "REST multipart %s %s -> %ld: %.400s",
+                      dc_client_http_method_name(method), path,
+                      out_resp->http.status_code,
+                      dc_string_cstr(&out_resp->http.body));
         st = dc_status_from_http(out_resp->http.status_code);
     }
 
@@ -843,7 +912,6 @@ dc_status_t dc_client_stop(dc_client_t* client) {
 
 dc_status_t dc_client_process(dc_client_t* client, uint32_t timeout_ms) {
     if (!client || !client->gateway) return DC_ERROR_NULL_POINTER;
-    dc_client_log(client, DC_LOG_TRACE, "Process tick timeout_ms=%u", timeout_ms);
     dc_status_t st = dc_gateway_client_process(client->gateway, timeout_ms);
     if (st != DC_OK && st != DC_ERROR_TIMEOUT) {
         dc_client_log(client, DC_LOG_WARN, "Gateway process error: %s", dc_status_string(st));
@@ -874,7 +942,7 @@ dc_status_t dc_client_get_gateway_info(dc_client_t* client, dc_gateway_info_t* i
     if (st != DC_OK) goto cleanup;
 
     if (resp.http.status_code < 200 || resp.http.status_code >= 300) {
-        dc_client_log(client, DC_LOG_WARN, "Gateway info HTTP %d", resp.http.status_code);
+        dc_client_log(client, DC_LOG_WARN, "Gateway info HTTP %ld", resp.http.status_code);
         st = dc_status_from_http(resp.http.status_code);
         goto cleanup;
     }
@@ -1033,7 +1101,7 @@ dc_status_t dc_client_get_current_user(dc_client_t* client, dc_user_t* user) {
     if (st != DC_OK) goto cleanup;
 
     if (resp.http.status_code < 200 || resp.http.status_code >= 300) {
-        dc_client_log(client, DC_LOG_WARN, "Get current user HTTP %d", resp.http.status_code);
+        dc_client_log(client, DC_LOG_WARN, "Get current user HTTP %ld", resp.http.status_code);
         st = dc_status_from_http(resp.http.status_code);
         goto cleanup;
     }
@@ -1411,9 +1479,96 @@ cleanup:
     return st;
 }
 
-dc_status_t dc_client_get_guild_json(dc_client_t* client,
-                                     dc_snowflake_t guild_id,
-                                     dc_string_t* guild_json) {
+dc_status_t dc_client_create_message_payload(dc_client_t* client,
+                                             dc_snowflake_t channel_id,
+                                             const dc_message_payload_t* payload,
+                                             dc_snowflake_t* message_id) {
+    dc_string_t json_body;
+    dc_status_t st = DC_OK;
+    if (!client || !payload) return DC_ERROR_NULL_POINTER;
+    st = dc_string_init(&json_body);
+    if (st != DC_OK) return st;
+    st = dc_message_payload_to_json(payload, &json_body);
+    if (st == DC_OK) {
+        st = dc_client_create_message_json(client, channel_id,
+                                           dc_string_cstr(&json_body), message_id);
+    }
+    dc_string_free(&json_body);
+    return st;
+}
+
+dc_status_t dc_client_create_message_multipart(
+    dc_client_t* client,
+    dc_snowflake_t channel_id,
+    const char* payload_json,
+    const void* file_data,
+    size_t file_size,
+    const char* filename,
+    const char* content_type,
+    dc_snowflake_t* message_id) {
+    char channel_buf[32];
+    dc_string_t path;
+    dc_rest_response_t resp;
+    dc_status_t st = DC_OK;
+    if (!client || !client->rest || !payload_json || !file_data || !filename) {
+        return DC_ERROR_NULL_POINTER;
+    }
+    if (payload_json[0] == '\0' || file_size == 0u || filename[0] == '\0') {
+        return DC_ERROR_INVALID_PARAM;
+    }
+    st = dc_client_snowflake_to_buf(channel_id, channel_buf);
+    if (st != DC_OK) return st;
+    st = dc_string_init(&path);
+    if (st != DC_OK) return st;
+    st = dc_rest_response_init(&resp);
+    if (st != DC_OK) {
+        dc_string_free(&path);
+        return st;
+    }
+    st = dc_string_printf(&path, "/channels/%s/messages", channel_buf);
+    if (st == DC_OK) {
+        st = dc_client_execute_multipart_request(
+            client, DC_HTTP_POST, dc_string_cstr(&path), payload_json,
+            file_data, file_size, filename, content_type, 0, &resp);
+    }
+    if (st == DC_OK && message_id) {
+        st = dc_client_parse_message_id(dc_string_cstr(&resp.http.body),
+                                        dc_string_length(&resp.http.body),
+                                        message_id);
+    }
+    dc_rest_response_free(&resp);
+    dc_string_free(&path);
+    return st;
+}
+
+dc_status_t dc_client_create_message_payload_multipart(
+    dc_client_t* client,
+    dc_snowflake_t channel_id,
+    const dc_message_payload_t* payload,
+    const void* file_data,
+    size_t file_size,
+    const char* filename,
+    const char* content_type,
+    dc_snowflake_t* message_id) {
+    dc_string_t json_body;
+    dc_status_t st = DC_OK;
+    if (!client || !payload) return DC_ERROR_NULL_POINTER;
+    st = dc_string_init(&json_body);
+    if (st != DC_OK) return st;
+    st = dc_message_payload_to_json(payload, &json_body);
+    if (st == DC_OK) {
+        st = dc_client_create_message_multipart(
+            client, channel_id, dc_string_cstr(&json_body), file_data,
+            file_size, filename, content_type, message_id);
+    }
+    dc_string_free(&json_body);
+    return st;
+}
+
+static dc_status_t dc_client_get_guild_json_impl(dc_client_t* client,
+                                                 dc_snowflake_t guild_id,
+                                                 int with_counts,
+                                                 dc_string_t* guild_json) {
     if (!client || !client->rest || !guild_json) return DC_ERROR_NULL_POINTER;
     if (!dc_snowflake_is_valid(guild_id)) return DC_ERROR_INVALID_PARAM;
 
@@ -1431,7 +1586,8 @@ dc_status_t dc_client_get_guild_json(dc_client_t* client,
         return st;
     }
 
-    st = dc_string_printf(&path, "/guilds/%s", guild_buf);
+    st = dc_string_printf(&path, "/guilds/%s%s", guild_buf,
+                          with_counts ? "?with_counts=true" : "");
     if (st == DC_OK) {
         st = dc_client_execute_json_request(client, DC_HTTP_GET, dc_string_cstr(&path), NULL, 0, &resp);
     }
@@ -1444,24 +1600,47 @@ dc_status_t dc_client_get_guild_json(dc_client_t* client,
     return st;
 }
 
+dc_status_t dc_client_get_guild_json(dc_client_t* client,
+                                     dc_snowflake_t guild_id,
+                                     dc_string_t* guild_json) {
+    return dc_client_get_guild_json_impl(client, guild_id, 0, guild_json);
+}
+
+dc_status_t dc_client_get_guild_with_counts_json(dc_client_t* client,
+                                                 dc_snowflake_t guild_id,
+                                                 dc_string_t* guild_json) {
+    return dc_client_get_guild_json_impl(client, guild_id, 1, guild_json);
+}
+
+static dc_status_t dc_client_get_guild_typed_impl(dc_client_t* client,
+                                                  dc_snowflake_t guild_id,
+                                                  int with_counts,
+                                                  dc_guild_t* guild) {
+    dc_string_t guild_json;
+    dc_status_t st = DC_OK;
+    if (!guild) return DC_ERROR_NULL_POINTER;
+    st = dc_string_init(&guild_json);
+    if (st != DC_OK) return st;
+    st = dc_client_get_guild_json_impl(client, guild_id, with_counts,
+                                       &guild_json);
+    if (st == DC_OK) {
+        st = dc_client_parse_guild(dc_string_cstr(&guild_json),
+                                   dc_string_length(&guild_json), guild);
+    }
+    dc_string_free(&guild_json);
+    return st;
+}
+
 dc_status_t dc_client_get_guild(dc_client_t* client,
                                 dc_snowflake_t guild_id,
                                 dc_guild_t* guild) {
-    if (!guild) return DC_ERROR_NULL_POINTER;
+    return dc_client_get_guild_typed_impl(client, guild_id, 0, guild);
+}
 
-    dc_string_t guild_json;
-    dc_status_t st = dc_string_init(&guild_json);
-    if (st != DC_OK) return st;
-
-    st = dc_client_get_guild_json(client, guild_id, &guild_json);
-    if (st == DC_OK) {
-        st = dc_client_parse_guild(dc_string_cstr(&guild_json),
-                                   dc_string_length(&guild_json),
-                                   guild);
-    }
-
-    dc_string_free(&guild_json);
-    return st;
+dc_status_t dc_client_get_guild_with_counts(dc_client_t* client,
+                                            dc_snowflake_t guild_id,
+                                            dc_guild_t* guild) {
+    return dc_client_get_guild_typed_impl(client, guild_id, 1, guild);
 }
 
 dc_status_t dc_client_get_guild_channels_json(dc_client_t* client,
@@ -3553,6 +3732,96 @@ dc_status_t dc_client_edit_message_json(dc_client_t* client,
 
     dc_rest_response_free(&resp);
     dc_string_free(&path);
+    return st;
+}
+
+dc_status_t dc_client_edit_message_payload(dc_client_t* client,
+                                           dc_snowflake_t channel_id,
+                                           dc_snowflake_t message_id,
+                                           const dc_message_payload_t* payload,
+                                           dc_message_t* message) {
+    dc_string_t json_body;
+    dc_status_t st = DC_OK;
+    if (!client || !payload) return DC_ERROR_NULL_POINTER;
+    st = dc_string_init(&json_body);
+    if (st != DC_OK) return st;
+    st = dc_message_payload_to_json(payload, &json_body);
+    if (st == DC_OK) {
+        st = dc_client_edit_message_json(client, channel_id, message_id,
+                                         dc_string_cstr(&json_body), message);
+    }
+    dc_string_free(&json_body);
+    return st;
+}
+
+dc_status_t dc_client_edit_message_multipart(dc_client_t* client,
+                                             dc_snowflake_t channel_id,
+                                             dc_snowflake_t message_id,
+                                             const char* payload_json,
+                                             const void* file_data,
+                                             size_t file_size,
+                                             const char* filename,
+                                             const char* content_type,
+                                             dc_message_t* message) {
+    char channel_buf[32];
+    char message_buf[32];
+    dc_string_t path;
+    dc_rest_response_t resp;
+    dc_status_t st = DC_OK;
+    if (!client || !client->rest || !payload_json || !file_data || !filename) {
+        return DC_ERROR_NULL_POINTER;
+    }
+    if (payload_json[0] == '\0' || file_size == 0u || filename[0] == '\0') {
+        return DC_ERROR_INVALID_PARAM;
+    }
+    st = dc_client_snowflake_to_buf(channel_id, channel_buf);
+    if (st == DC_OK) st = dc_client_snowflake_to_buf(message_id, message_buf);
+    if (st != DC_OK) return st;
+    st = dc_string_init(&path);
+    if (st != DC_OK) return st;
+    st = dc_rest_response_init(&resp);
+    if (st != DC_OK) {
+        dc_string_free(&path);
+        return st;
+    }
+    st = dc_string_printf(&path, "/channels/%s/messages/%s", channel_buf,
+                          message_buf);
+    if (st == DC_OK) {
+        st = dc_client_execute_multipart_request(
+            client, DC_HTTP_PATCH, dc_string_cstr(&path), payload_json,
+            file_data, file_size, filename, content_type, 0, &resp);
+    }
+    if (st == DC_OK && message) {
+        st = dc_client_parse_message(dc_string_cstr(&resp.http.body),
+                                     dc_string_length(&resp.http.body), message);
+    }
+    dc_rest_response_free(&resp);
+    dc_string_free(&path);
+    return st;
+}
+
+dc_status_t dc_client_edit_message_payload_multipart(
+    dc_client_t* client,
+    dc_snowflake_t channel_id,
+    dc_snowflake_t message_id,
+    const dc_message_payload_t* payload,
+    const void* file_data,
+    size_t file_size,
+    const char* filename,
+    const char* content_type,
+    dc_message_t* message) {
+    dc_string_t json_body;
+    dc_status_t st = DC_OK;
+    if (!client || !payload) return DC_ERROR_NULL_POINTER;
+    st = dc_string_init(&json_body);
+    if (st != DC_OK) return st;
+    st = dc_message_payload_to_json(payload, &json_body);
+    if (st == DC_OK) {
+        st = dc_client_edit_message_multipart(
+            client, channel_id, message_id, dc_string_cstr(&json_body),
+            file_data, file_size, filename, content_type, message);
+    }
+    dc_string_free(&json_body);
     return st;
 }
 
@@ -6037,7 +6306,11 @@ dc_status_t dc_client_create_command_simple(dc_client_t* client,
     yyjson_mut_obj_add_int(doc.doc, opt, "type", (int64_t)3);
     yyjson_mut_obj_add_strcpy(doc.doc, opt, "name", option_name);
     yyjson_mut_obj_add_strcpy(doc.doc, opt, "description", option_description);
-    yyjson_mut_obj_add_bool(doc.doc, opt, "required", option_required != 0);
+    if (option_required) {
+        yyjson_mut_obj_add_true(doc.doc, opt, "required");
+    } else {
+        yyjson_mut_obj_add_false(doc.doc, opt, "required");
+    }
     yyjson_mut_arr_add_val(options, opt);
     yyjson_mut_obj_add(root, yyjson_mut_strcpy(doc.doc, "options"), options);
 
@@ -6104,7 +6377,7 @@ dc_status_t dc_client_create_command_simple(dc_client_t* client,
     if (st != DC_OK) goto cleanup;
 
     if (resp.http.status_code < 200 || resp.http.status_code >= 300) {
-        dc_client_log(client, DC_LOG_WARN, "Create command HTTP %d", resp.http.status_code);
+        dc_client_log(client, DC_LOG_WARN, "Create command HTTP %ld", resp.http.status_code);
         st = dc_status_from_http(resp.http.status_code);
     }
 
@@ -6218,6 +6491,25 @@ dc_status_t dc_client_interaction_respond_message_json(dc_client_t* client,
         DC_INTERACTION_CALLBACK_CHANNEL_MESSAGE_WITH_SOURCE, data_json);
 }
 
+dc_status_t dc_client_interaction_respond_message_payload(
+    dc_client_t* client,
+    dc_snowflake_t interaction_id,
+    const char* interaction_token,
+    const dc_message_payload_t* payload) {
+    dc_string_t data_json;
+    dc_status_t st = DC_OK;
+    if (!client || !payload) return DC_ERROR_NULL_POINTER;
+    st = dc_string_init(&data_json);
+    if (st != DC_OK) return st;
+    st = dc_message_payload_to_json(payload, &data_json);
+    if (st == DC_OK) {
+        st = dc_client_interaction_respond_message_json(
+            client, interaction_id, interaction_token, dc_string_cstr(&data_json));
+    }
+    dc_string_free(&data_json);
+    return st;
+}
+
 dc_status_t dc_client_interaction_defer_message(dc_client_t* client,
                                                 dc_snowflake_t interaction_id,
                                                 const char* interaction_token,
@@ -6243,6 +6535,25 @@ dc_status_t dc_client_interaction_update_message_json(dc_client_t* client,
     if (data_json[0] == '\0') return DC_ERROR_INVALID_PARAM;
     return dc_client_interaction_callback_json(
         client, interaction_id, interaction_token, DC_INTERACTION_CALLBACK_UPDATE_MESSAGE, data_json);
+}
+
+dc_status_t dc_client_interaction_update_message_payload(
+    dc_client_t* client,
+    dc_snowflake_t interaction_id,
+    const char* interaction_token,
+    const dc_message_payload_t* payload) {
+    dc_string_t data_json;
+    dc_status_t st = DC_OK;
+    if (!client || !payload) return DC_ERROR_NULL_POINTER;
+    st = dc_string_init(&data_json);
+    if (st != DC_OK) return st;
+    st = dc_message_payload_to_json(payload, &data_json);
+    if (st == DC_OK) {
+        st = dc_client_interaction_update_message_json(
+            client, interaction_id, interaction_token, dc_string_cstr(&data_json));
+    }
+    dc_string_free(&data_json);
+    return st;
 }
 
 dc_status_t dc_client_interaction_show_modal_json(dc_client_t* client,
@@ -6335,6 +6646,25 @@ dc_status_t dc_client_interaction_edit_original_response_json(dc_client_t* clien
 
     dc_rest_response_free(&resp);
     dc_string_free(&path);
+    return st;
+}
+
+dc_status_t dc_client_interaction_edit_original_response_payload(
+    dc_client_t* client,
+    dc_snowflake_t application_id,
+    const char* interaction_token,
+    const dc_message_payload_t* payload) {
+    dc_string_t json_body;
+    dc_status_t st = DC_OK;
+    if (!client || !payload) return DC_ERROR_NULL_POINTER;
+    st = dc_string_init(&json_body);
+    if (st != DC_OK) return st;
+    st = dc_message_payload_to_json(payload, &json_body);
+    if (st == DC_OK) {
+        st = dc_client_interaction_edit_original_response_json(
+            client, application_id, interaction_token, dc_string_cstr(&json_body));
+    }
+    dc_string_free(&json_body);
     return st;
 }
 
@@ -6462,6 +6792,26 @@ dc_status_t dc_client_interaction_create_followup_message_json(dc_client_t* clie
 
     dc_rest_response_free(&resp);
     dc_string_free(&path);
+    return st;
+}
+
+dc_status_t dc_client_interaction_create_followup_message_payload(
+    dc_client_t* client,
+    dc_snowflake_t application_id,
+    const char* interaction_token,
+    const dc_message_payload_t* payload,
+    dc_snowflake_t* message_id) {
+    dc_string_t json_body;
+    dc_status_t st = DC_OK;
+    if (!client || !payload) return DC_ERROR_NULL_POINTER;
+    st = dc_string_init(&json_body);
+    if (st != DC_OK) return st;
+    st = dc_message_payload_to_json(payload, &json_body);
+    if (st == DC_OK) {
+        st = dc_client_interaction_create_followup_message_json(
+            client, application_id, interaction_token, dc_string_cstr(&json_body), message_id);
+    }
+    dc_string_free(&json_body);
     return st;
 }
 

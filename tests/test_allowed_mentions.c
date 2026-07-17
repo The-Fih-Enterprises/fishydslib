@@ -21,13 +21,13 @@ int test_allowed_mentions_main(void) {
     TEST_ASSERT_EQ(1, mentions.replied_user_set, "allowed mentions replied set");
     TEST_ASSERT_EQ(1, mentions.replied_user, "allowed mentions replied value");
 
-    TEST_ASSERT_EQ(DC_OK, dc_allowed_mentions_add_user(&mentions, 123), "allowed mentions add user");
-    TEST_ASSERT_EQ(DC_OK, dc_allowed_mentions_add_role(&mentions, 456), "allowed mentions add role");
+    TEST_ASSERT_EQ(DC_OK, dc_allowed_mentions_add_user(&mentions, 123ULL), "allowed mentions add user");
+    TEST_ASSERT_EQ(DC_OK, dc_allowed_mentions_add_role(&mentions, 456ULL), "allowed mentions add role");
     TEST_ASSERT_EQ(DC_ERROR_INVALID_PARAM,
-                   dc_allowed_mentions_add_user(&mentions, 0),
+                   dc_allowed_mentions_add_user(&mentions, 0ULL),
                    "allowed mentions add user invalid");
     TEST_ASSERT_EQ(DC_ERROR_INVALID_PARAM,
-                   dc_allowed_mentions_add_role(&mentions, 0),
+                   dc_allowed_mentions_add_role(&mentions, 0ULL),
                    "allowed mentions add role invalid");
 
     dc_allowed_mentions_free(&mentions);

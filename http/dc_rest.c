@@ -877,7 +877,8 @@ dc_status_t dc_rest_execute(dc_rest_client_t* client, const dc_rest_request_t* r
             st = dc_http_request_set_json_body(&http_req, dc_string_cstr(&request->body));
             if (st != DC_OK) goto cleanup_iteration;
         } else if (!dc_string_is_empty(&request->body)) {
-            st = dc_http_request_set_body(&http_req, dc_string_cstr(&request->body));
+            st = dc_http_request_set_body_buffer(
+                &http_req, request->body.data, request->body.length);
             if (st != DC_OK) goto cleanup_iteration;
         }
 

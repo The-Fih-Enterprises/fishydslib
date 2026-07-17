@@ -124,15 +124,15 @@ int test_http_main(void) {
     const char* err_json = "{\"code\":50035,\"message\":\"Invalid Form Body\",\"errors\":{\"content\":{\"_errors\":[{\"code\":\"BASE_TYPE_REQUIRED\",\"message\":\"This field is required\"}]}}}";
     dc_http_error_t err;
     TEST_ASSERT_EQ(DC_OK, dc_http_error_init(&err), "init error");
-    TEST_ASSERT_EQ(DC_OK, dc_http_error_parse(err_json, 0, &err), "parse error");
+    TEST_ASSERT_EQ(DC_OK, dc_http_error_parse(err_json, (size_t)0, &err), "parse error");
     TEST_ASSERT_EQ(50035, err.code, "error code");
     TEST_ASSERT_STR_EQ("Invalid Form Body", dc_string_cstr(&err.message), "error message");
     TEST_ASSERT_NEQ(0u, dc_string_length(&err.errors), "error errors json");
     dc_http_error_free(&err);
 
     /* JSON validation */
-    TEST_ASSERT_EQ(DC_OK, dc_http_validate_json_body("{\"a\":1}", 0), "validate json ok");
-    TEST_ASSERT_NEQ(DC_OK, dc_http_validate_json_body("{\"a\":", 0), "validate json invalid");
+    TEST_ASSERT_EQ(DC_OK, dc_http_validate_json_body("{\"a\":1}", (size_t)0), "validate json ok");
+    TEST_ASSERT_NEQ(DC_OK, dc_http_validate_json_body("{\"a\":", (size_t)0), "validate json invalid");
 
     /* Rate limit headers */
     dc_http_response_t resp;
@@ -179,7 +179,7 @@ int test_http_main(void) {
     const char* rl_json = "{\"message\":\"You are being rate limited.\",\"retry_after\":64.57,\"global\":false}";
     dc_http_rate_limit_response_t rlr;
     TEST_ASSERT_EQ(DC_OK, dc_http_rate_limit_response_init(&rlr), "init rl response");
-    TEST_ASSERT_EQ(DC_OK, dc_http_rate_limit_response_parse(rl_json, 0, &rlr), "parse rl response");
+    TEST_ASSERT_EQ(DC_OK, dc_http_rate_limit_response_parse(rl_json, (size_t)0, &rlr), "parse rl response");
     TEST_ASSERT_STR_EQ("You are being rate limited.", dc_string_cstr(&rlr.message), "rl message");
     TEST_ASSERT_EQ(0, rlr.global, "rl global");
     TEST_ASSERT_EQ(64.57, rlr.retry_after, "rl retry-after");

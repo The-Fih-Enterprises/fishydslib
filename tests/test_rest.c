@@ -31,7 +31,8 @@ static dc_status_t mock_transport(void* userdata,
     dc_http_request_init(&ctx->last_request);
     ctx->last_request.method = request->method;
     dc_string_set_cstr(&ctx->last_request.url, dc_string_cstr(&request->url));
-    dc_string_set_cstr(&ctx->last_request.body, dc_string_cstr(&request->body));
+    dc_string_set_buffer(&ctx->last_request.body, request->body.data,
+                         request->body.length);
     for (size_t i = 0; i < request->headers.length; i++) {
         dc_http_header_t* h = (dc_http_header_t*)dc_vec_at(&request->headers, i);
         if (!h) continue;
@@ -497,7 +498,7 @@ void test_rest_auth_header_injection(void) {
         dc_http_header_t* h = (dc_http_header_t*)dc_vec_at(&mock_ctx.last_request.headers, i);
         if (h && strcmp(dc_string_cstr(&h->name), "Authorization") == 0) {
             found_auth = 1;
-            TEST_ASSERT(strncmp(dc_string_cstr(&h->value), "Bot ", 4) == 0,
+            TEST_ASSERT(strncmp(dc_string_cstr(&h->value), "Bot ", (size_t)4) == 0,
                         "Authorization should start with 'Bot '");
         }
     }
@@ -710,6 +711,58 @@ void test_rest_execute_requires_content_type_for_raw_body(void) {
     TEST_ASSERT_STR_EQ("payload=1", dc_string_cstr(&mock_ctx.last_request.body),
                        "raw body forwarded");
 
+    dc_rest_response_free(&response);
+    dc_rest_request_free(&request);
+    dc_http_request_free(&mock_ctx.last_request);
+    dc_http_response_free(&mock_response);
+    dc_rest_client_free(client);
+}
+
+void test_rest_execute_preserves_binary_body(void) {
+    static const unsigned char binary_body[] = {
+        '-', '-', 'x', '\r', '\n', 'A', 0u, 'B', '\r', '\n', '-', '-', 'x', '-','-'
+    };
+    mock_transport_ctx_t mock_ctx = {0};
+    dc_http_response_t mock_response;
+    dc_rest_client_t* client = NULL;
+    dc_rest_request_t request;
+    dc_rest_response_t response;
+    dc_http_response_init(&mock_response);
+    mock_response.status_code = 200;
+    dc_string_set_cstr(&mock_response.body, "{}");
+    mock_ctx.mock_response = &mock_response;
+    dc_http_request_init(&mock_ctx.last_request);
+    dc_rest_client_config_t config = {
+        .token = "test_token",
+        .auth_type = DC_HTTP_AUTH_BOT,
+        .transport = mock_transport,
+        .transport_userdata = &mock_ctx
+    };
+    TEST_ASSERT_EQ(DC_OK, dc_rest_client_create(&config, &client),
+                   "create client for binary body forwarding");
+    TEST_ASSERT_EQ(DC_OK, dc_rest_request_init(&request),
+                   "initialize binary REST request");
+    TEST_ASSERT_EQ(DC_OK, dc_rest_response_init(&response),
+                   "initialize binary REST response");
+    TEST_ASSERT_EQ(DC_OK, dc_rest_request_set_method(&request, DC_HTTP_POST),
+                   "set binary request method");
+    TEST_ASSERT_EQ(DC_OK, dc_rest_request_set_path(
+                              &request, "/channels/123/messages"),
+                   "set binary request path");
+    TEST_ASSERT_EQ(DC_OK, dc_rest_request_set_body_buffer(
+                              &request, binary_body, sizeof(binary_body)),
+                   "set binary request body");
+    TEST_ASSERT_EQ(DC_OK, dc_rest_request_add_header(
+                              &request, "Content-Type",
+                              "multipart/form-data; boundary=x"),
+                   "set binary multipart content type");
+    TEST_ASSERT_EQ(DC_OK, dc_rest_execute(client, &request, &response),
+                   "execute binary REST request");
+    TEST_ASSERT_EQ(sizeof(binary_body), mock_ctx.last_request.body.length,
+                   "binary body length preserved across REST bridge");
+    TEST_ASSERT(memcmp(mock_ctx.last_request.body.data, binary_body,
+                       sizeof(binary_body)) == 0,
+                "binary body bytes preserved across REST bridge");
     dc_rest_response_free(&response);
     dc_rest_request_free(&request);
     dc_http_request_free(&mock_ctx.last_request);

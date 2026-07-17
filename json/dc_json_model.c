@@ -872,7 +872,7 @@ dc_status_t dc_json_model_channel_from_val(yyjson_val* val, dc_channel_t* channe
 
     int64_t default_thread_rate_limit_i64 = 0;
     st = dc_json_get_int64_opt(val, "default_thread_rate_limit_per_user",
-                               &default_thread_rate_limit_i64, 0);
+                               &default_thread_rate_limit_i64, 0LL);
     if (st != DC_OK) return st;
     int default_thread_rate_limit = 0;
     st = dc_int64_to_int_checked(default_thread_rate_limit_i64, &default_thread_rate_limit);
