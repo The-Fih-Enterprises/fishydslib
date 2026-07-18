@@ -2541,8 +2541,9 @@ static void test_message_payload_uploads_and_serialization(void) {
                        "serialized payload contains both uploads");
         TEST_ASSERT_EQ(0u, yyjson_get_uint(yyjson_obj_get(first, "id")),
                        "serialized first upload keeps id zero");
-        TEST_ASSERT_NOT_NULL(yyjson_obj_get(second, "id"),
-                             "serialized second upload contains an id field");
+        TEST_ASSERT_EQ((uint64_t)UINT32_MAX,
+                       yyjson_get_uint(yyjson_obj_get(second, "id")),
+                       "serialized second upload keeps uint32 maximum id");
         TEST_ASSERT_STR_EQ(description_1024,
                            yyjson_get_str(yyjson_obj_get(first,
                                                         "description")),

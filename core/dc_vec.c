@@ -351,7 +351,7 @@ void* dc_vec_back(const dc_vec_t* vec) {
 }
 
 void* dc_vec_data(const dc_vec_t* vec) { 
-    return DC_LIKELY(vec) ? vec->data : NULL; 
+    return (DC_LIKELY(vec) && vec->length > 0) ? vec->data : NULL;
 }
 
 dc_status_t dc_vec_resize(dc_vec_t* vec, size_t new_length) {

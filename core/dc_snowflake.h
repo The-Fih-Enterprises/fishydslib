@@ -60,8 +60,12 @@ dc_status_t dc_snowflake_to_cstr(dc_snowflake_t snowflake, char* buffer, size_t 
 /**
  * @brief Extract timestamp from snowflake
  * @param snowflake Snowflake to extract from
- * @param timestamp Pointer to store extracted timestamp (milliseconds since Discord epoch)
+ * @param timestamp Pointer to store extracted timestamp (milliseconds since Unix epoch)
  * @return DC_OK on success, error code on failure
+ *
+ * @note The raw Discord-epoch offset is the upper 42 snowflake bits
+ *       (`snowflake >> 22`). This function adds @ref DC_DISCORD_EPOCH and
+ *       therefore returns an absolute Unix timestamp.
  */
 dc_status_t dc_snowflake_timestamp(dc_snowflake_t snowflake, uint64_t* timestamp);
 

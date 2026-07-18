@@ -27,9 +27,17 @@
 #include "model/dc_user.h"
 #include "model/dc_voice_state.h"
 
+#include <yyjson.h>
+
+#include <inttypes.h>
 #include <limits.h>
 #include <stdint.h>
 #include <string.h>
+
+static const uint64_t test_flag_boundaries[] = {
+    (uint64_t)UINT32_MAX, (uint64_t)UINT32_MAX + UINT64_C(1),
+    (uint64_t)INT64_MAX, (uint64_t)INT64_MAX + UINT64_C(1), UINT64_MAX
+};
 
 static void test_model_common_helpers(void) {
     dc_optional_string_t optional_string;
@@ -426,6 +434,8 @@ static void test_user_parse_rejections(void) {
     } cases[] = {
         {"[]", DC_ERROR_INVALID_FORMAT, "user root array rejected"},
         {"{}", DC_ERROR_NOT_FOUND, "user missing id rejected"},
+        {"{\"id\":\"0\",\"username\":\"x\"}", DC_ERROR_INVALID_FORMAT,
+         "user zero id rejected"},
         {"{\"id\":1,\"username\":\"x\"}", DC_ERROR_INVALID_FORMAT,
          "user numeric id rejected"},
         {"{\"id\":\"1\"}", DC_ERROR_NOT_FOUND, "user missing username rejected"},
@@ -445,6 +455,8 @@ static void test_user_parse_rejections(void) {
          DC_ERROR_INVALID_FORMAT, "user decoration array rejected"},
         {"{\"id\":\"1\",\"username\":\"x\",\"avatar_decoration_data\":{\"asset\":\"a\"}}",
          DC_ERROR_NOT_FOUND, "user decoration missing SKU rejected"},
+        {"{\"id\":\"1\",\"username\":\"x\",\"avatar_decoration_data\":{\"asset\":\"a\",\"sku_id\":\"0\"}}",
+         DC_ERROR_INVALID_FORMAT, "user decoration zero SKU rejected"},
         {"{\"id\":\"1\",\"username\":\"x\",\"collectibles\":{\"nameplate\":{\"sku_id\":\"2\",\"asset\":\"a\",\"label\":\"l\"}}}",
          DC_ERROR_NOT_FOUND, "user nameplate missing palette rejected"},
         {"{\"id\":\"1\",\"username\":\"x\",\"primary_guild\":{\"identity_enabled\":1}}",
@@ -469,6 +481,17 @@ static void test_user_parse_rejections(void) {
     TEST_ASSERT_STR_EQ("", dc_string_cstr(&nullable.avatar),
                        "null avatar maps to empty string");
     dc_user_free(&nullable);
+
+    memset(&nullable, 0, sizeof(nullable));
+    TEST_ASSERT_EQ(
+        DC_OK,
+        dc_user_from_json(
+            "{\"id\":\"18446744073709551615\",\"username\":\"max\"}",
+            &nullable),
+        "required model snowflake accepts UINT64_MAX");
+    TEST_ASSERT_EQ(UINT64_MAX, nullable.id,
+                   "required model snowflake retains UINT64_MAX");
+    dc_user_free(&nullable);
 }
 
 static void test_role_model(void) {
@@ -482,7 +505,7 @@ static void test_role_model(void) {
         "\"hoist\":true,\"icon\":\"icon_hash\",\"unicode_emoji\":null,"
         "\"description\":\"Keeps things tidy\",\"position\":-3,"
         "\"permissions\":\"18446744073709551615\",\"managed\":true,"
-        "\"mentionable\":false,\"flags\":4294967295,"
+        "\"mentionable\":false,\"flags\":18446744073709551615,"
         "\"tags\":{\"bot_id\":\"20\",\"integration_id\":\"30\","
         "\"subscription_listing_id\":\"40\",\"premium_subscriber\":null,"
         "\"available_for_purchase\":false,\"guild_connections\":null}}";
@@ -493,7 +516,7 @@ static void test_role_model(void) {
     TEST_ASSERT_EQ(UINT32_MAX, role.color, "role u32 max color parses");
     TEST_ASSERT_EQ(-3, role.position, "role negative position parses");
     TEST_ASSERT_EQ(UINT64_MAX, role.permissions, "role u64 max permissions parse");
-    TEST_ASSERT_EQ(UINT32_MAX, role.flags, "role u32 max flags parse");
+    TEST_ASSERT_EQ(UINT64_MAX, role.flags, "role u64 max flags parse");
     TEST_ASSERT_EQ(1, role.tags.bot_id.is_set, "role bot tag present");
     TEST_ASSERT_EQ(20ULL, role.tags.bot_id.value, "role bot tag value parses");
     TEST_ASSERT_EQ(1, role.tags.premium_subscriber.is_set,
@@ -533,6 +556,28 @@ static void test_role_model(void) {
     TEST_ASSERT_EQ(0, minimal.tags.bot_id.is_set, "minimal role tags default absent");
     dc_role_free(&minimal);
 
+    dc_string_t flags_json;
+    TEST_ASSERT_EQ(DC_OK, dc_string_init(&flags_json),
+                   "role flags boundary fixture initializes");
+    for (size_t i = 0;
+         i < sizeof(test_flag_boundaries) / sizeof(test_flag_boundaries[0]); i++) {
+        TEST_ASSERT_EQ(DC_OK,
+                       dc_string_printf(&flags_json,
+                                        "{\"id\":\"1\",\"name\":\"x\","
+                                        "\"flags\":%" PRIu64 "}",
+                                        test_flag_boundaries[i]),
+                       "role flags boundary fixture formats");
+        dc_role_t boundary_role;
+        memset(&boundary_role, 0, sizeof(boundary_role));
+        TEST_ASSERT_EQ(DC_OK,
+                       dc_role_from_json(dc_string_cstr(&flags_json), &boundary_role),
+                       "role accepts declared uint64 flag boundary");
+        TEST_ASSERT_EQ(test_flag_boundaries[i], boundary_role.flags,
+                       "role retains uint64 flag boundary");
+        dc_role_free(&boundary_role);
+    }
+    dc_string_free(&flags_json);
+
     static const struct {
         const char* json;
         dc_status_t expected;
@@ -540,6 +585,8 @@ static void test_role_model(void) {
     } cases[] = {
         {"[]", DC_ERROR_INVALID_FORMAT, "role root array rejected"},
         {"{\"name\":\"x\"}", DC_ERROR_NOT_FOUND, "role missing id rejected"},
+        {"{\"id\":\"0\",\"name\":\"x\"}", DC_ERROR_INVALID_FORMAT,
+         "role zero id rejected"},
         {"{\"id\":\"1\"}", DC_ERROR_NOT_FOUND, "role missing name rejected"},
         {"{\"id\":1,\"name\":\"x\"}", DC_ERROR_INVALID_FORMAT,
          "role numeric id rejected"},
@@ -713,7 +760,7 @@ static void test_channel_model(void) {
         "\"position\":-1,\"nsfw\":true,\"bitrate\":96000,\"user_limit\":10,"
         "\"rate_limit_per_user\":5,\"default_auto_archive_duration\":1440,"
         "\"default_thread_rate_limit_per_user\":9,\"video_quality_mode\":2,"
-        "\"message_count\":100,\"member_count\":12,\"flags\":4294967295,"
+        "\"message_count\":100,\"member_count\":12,\"flags\":18446744073709551615,"
         "\"permissions\":\"18446744073709551615\",\"total_message_sent\":120,"
         "\"permission_overwrites\":[{\"id\":\"1\",\"type\":0,\"allow\":\"8\",\"deny\":\"4\"},"
         "{\"id\":\"9\",\"type\":1,\"allow\":\"16\",\"deny\":\"0\"}],"
@@ -733,7 +780,7 @@ static void test_channel_model(void) {
     TEST_ASSERT_EQ(DC_CHANNEL_TYPE_GUILD_FORUM, channel.type, "channel type parses");
     TEST_ASSERT_EQ(1, channel.guild_id.is_set, "channel guild id present");
     TEST_ASSERT_EQ(-1, channel.position, "channel negative position parses");
-    TEST_ASSERT_EQ(UINT32_MAX, channel.flags, "channel maximum parsed flags retained");
+    TEST_ASSERT_EQ(UINT64_MAX, channel.flags, "channel maximum parsed flags retained");
     TEST_ASSERT_EQ(UINT64_MAX, channel.permissions.value,
                    "channel maximum permissions parse");
     TEST_ASSERT_EQ(2u, dc_vec_length(&channel.permission_overwrites),
@@ -794,6 +841,29 @@ static void test_channel_model(void) {
                    "minimal channel overwrites default empty");
     dc_channel_free(&minimal);
 
+    dc_string_t flags_json;
+    TEST_ASSERT_EQ(DC_OK, dc_string_init(&flags_json),
+                   "channel flags boundary fixture initializes");
+    for (size_t i = 0;
+         i < sizeof(test_flag_boundaries) / sizeof(test_flag_boundaries[0]); i++) {
+        TEST_ASSERT_EQ(DC_OK,
+                       dc_string_printf(&flags_json,
+                                        "{\"id\":\"1\",\"type\":0,"
+                                        "\"flags\":%" PRIu64 "}",
+                                        test_flag_boundaries[i]),
+                       "channel flags boundary fixture formats");
+        dc_channel_t boundary_channel;
+        memset(&boundary_channel, 0, sizeof(boundary_channel));
+        TEST_ASSERT_EQ(DC_OK,
+                       dc_channel_from_json(dc_string_cstr(&flags_json),
+                                            &boundary_channel),
+                       "channel accepts declared uint64 flag boundary");
+        TEST_ASSERT_EQ(test_flag_boundaries[i], boundary_channel.flags,
+                       "channel retains uint64 flag boundary");
+        dc_channel_free(&boundary_channel);
+    }
+    dc_string_free(&flags_json);
+
     static const struct {
         const char* json;
         dc_status_t expected;
@@ -801,6 +871,8 @@ static void test_channel_model(void) {
     } cases[] = {
         {"[]", DC_ERROR_INVALID_FORMAT, "channel root array rejected"},
         {"{\"type\":0}", DC_ERROR_NOT_FOUND, "channel missing id rejected"},
+        {"{\"id\":\"0\",\"type\":0}", DC_ERROR_INVALID_FORMAT,
+         "channel zero id rejected"},
         {"{\"id\":\"1\"}", DC_ERROR_NOT_FOUND, "channel missing type rejected"},
         {"{\"id\":1,\"type\":0}", DC_ERROR_INVALID_FORMAT,
          "channel numeric id rejected"},
@@ -812,8 +884,8 @@ static void test_channel_model(void) {
          DC_ERROR_INVALID_FORMAT, "channel position above int rejected"},
         {"{\"id\":\"1\",\"type\":0,\"flags\":-1}", DC_ERROR_INVALID_FORMAT,
          "channel negative flags rejected"},
-        {"{\"id\":\"1\",\"type\":0,\"flags\":4294967296}",
-         DC_ERROR_INVALID_FORMAT, "channel flags above u32 rejected"},
+        {"{\"id\":\"1\",\"type\":0,\"flags\":18446744073709551616}",
+         DC_ERROR_INVALID_FORMAT, "channel flags above u64 rejected"},
         {"{\"id\":\"1\",\"type\":0,\"last_pin_timestamp\":\"bad\"}",
          DC_ERROR_INVALID_FORMAT, "channel invalid pin timestamp rejected"},
         {"{\"id\":\"1\",\"type\":0,\"nsfw\":1}", DC_ERROR_INVALID_FORMAT,
@@ -822,6 +894,8 @@ static void test_channel_model(void) {
          DC_ERROR_INVALID_FORMAT, "channel overwrite object rejected"},
         {"{\"id\":\"1\",\"type\":0,\"permission_overwrites\":[{\"id\":\"2\",\"type\":2}]}",
          DC_ERROR_INVALID_FORMAT, "channel invalid overwrite type rejected"},
+        {"{\"id\":\"1\",\"type\":0,\"permission_overwrites\":[{\"id\":\"0\",\"type\":0}]}",
+         DC_ERROR_INVALID_FORMAT, "channel overwrite zero id rejected"},
         {"{\"id\":\"1\",\"type\":0,\"thread_metadata\":[]}",
          DC_ERROR_INVALID_FORMAT, "channel thread metadata array rejected"},
         {"{\"id\":\"1\",\"type\":0,\"thread_metadata\":{\"archived\":false,\"auto_archive_duration\":60,\"archive_timestamp\":\"bad\"}}",
@@ -830,6 +904,8 @@ static void test_channel_model(void) {
          DC_ERROR_INVALID_FORMAT, "channel negative thread member flags rejected"},
         {"{\"id\":\"1\",\"type\":0,\"available_tags\":{}}",
          DC_ERROR_INVALID_FORMAT, "channel forum tag object rejected"},
+        {"{\"id\":\"1\",\"type\":0,\"available_tags\":[{\"id\":\"0\",\"name\":\"x\"}]}",
+         DC_ERROR_INVALID_FORMAT, "channel forum tag zero id rejected"},
         {"{\"id\":\"1\",\"type\":0,\"applied_tags\":[1]}",
          DC_ERROR_INVALID_FORMAT, "channel numeric applied tag rejected"},
         {"{\"id\":\"1\",\"type\":0,\"default_reaction_emoji\":[]}",
@@ -1249,6 +1325,14 @@ static void test_embedded_json_models(void) {
     TEST_ASSERT_EQ(DC_ERROR_INVALID_FORMAT,
                    parse_voice_fixture("{\"channel_id\":2,\"user_id\":\"3\"}", &voice),
                    "voice numeric snowflake rejected");
+    TEST_ASSERT_EQ(DC_ERROR_INVALID_FORMAT,
+                   parse_voice_fixture("{\"channel_id\":\"0\",\"user_id\":\"3\"}",
+                                       &voice),
+                   "voice zero channel id rejected");
+    TEST_ASSERT_EQ(DC_ERROR_INVALID_FORMAT,
+                   parse_voice_fixture("{\"channel_id\":\"2\",\"user_id\":\"0\"}",
+                                       &voice),
+                   "voice zero user id rejected");
     TEST_ASSERT_EQ(DC_PRESENCE_STATUS_ONLINE, dc_presence_status_from_string("online"),
                    "presence online string maps online");
     TEST_ASSERT_EQ(DC_PRESENCE_STATUS_IDLE, dc_presence_status_from_string("idle"),
@@ -1282,6 +1366,21 @@ static void test_embedded_json_models(void) {
     TEST_ASSERT_EQ(DC_PRESENCE_STATUS_OFFLINE, presence.status,
                    "empty presence enum is offline");
     dc_presence_free(&presence);
+    TEST_ASSERT_EQ(DC_OK, parse_presence_fixture("{\"user\":null}", &presence),
+                   "presence null user defaults to absent");
+    dc_presence_free(&presence);
+    TEST_ASSERT_EQ(DC_ERROR_NOT_FOUND,
+                   parse_presence_fixture("{\"user\":{}}", &presence),
+                   "presence empty user object rejects missing id");
+    TEST_ASSERT_EQ(DC_ERROR_INVALID_FORMAT,
+                   parse_presence_fixture("{\"user\":[]}", &presence),
+                   "presence user array rejected");
+    TEST_ASSERT_EQ(DC_ERROR_INVALID_FORMAT,
+                   parse_presence_fixture("{\"user\":{\"id\":1}}", &presence),
+                   "presence malformed user id rejected");
+    TEST_ASSERT_EQ(DC_ERROR_INVALID_FORMAT,
+                   parse_presence_fixture("{\"user\":{\"id\":\"0\"}}", &presence),
+                   "presence zero user id rejected");
     TEST_ASSERT_EQ(DC_ERROR_INVALID_FORMAT,
                    parse_presence_fixture("{\"activities\":{}}", &presence),
                    "presence activities object rejected");
@@ -1311,6 +1410,60 @@ static void test_embedded_json_models(void) {
     dc_attachment_free(&attachment);
     TEST_ASSERT_EQ(DC_ERROR_NOT_FOUND, parse_attachment_fixture("{}", &attachment),
                    "attachment missing id rejected");
+    TEST_ASSERT_EQ(DC_ERROR_INVALID_FORMAT,
+                   parse_attachment_fixture(
+                       "{\"id\":\"0\",\"filename\":\"f\",\"size\":1,\"url\":\"u\",\"proxy_url\":\"p\"}",
+                       &attachment),
+                   "attachment zero id rejected");
+    TEST_ASSERT_EQ(DC_ERROR_INVALID_FORMAT,
+                   parse_attachment_fixture(
+                       "{\"id\":\"1\",\"filename\":\"f\",\"size\":-1,\"url\":\"u\",\"proxy_url\":\"p\"}",
+                       &attachment),
+                   "attachment negative size rejected");
+    TEST_ASSERT_EQ(DC_OK,
+                   parse_attachment_fixture(
+                       "{\"id\":\"1\",\"filename\":\"f\",\"size\":0,\"url\":\"u\",\"proxy_url\":\"p\"}",
+                       &attachment),
+                   "attachment zero size accepted");
+    TEST_ASSERT_EQ((size_t)0, attachment.size, "attachment zero size retained");
+    dc_attachment_free(&attachment);
+
+    dc_string_t size_fixture;
+    TEST_ASSERT_EQ(DC_OK, dc_string_init(&size_fixture),
+                   "attachment size boundary fixture initializes");
+    TEST_ASSERT_EQ(
+        DC_OK,
+        dc_string_printf(&size_fixture,
+                         "{\"id\":\"1\",\"filename\":\"f\",\"size\":%" PRIuMAX
+                         ",\"url\":\"u\",\"proxy_url\":\"p\"}",
+                         (uintmax_t)SIZE_MAX),
+        "attachment SIZE_MAX fixture formats");
+    TEST_ASSERT_EQ(DC_OK,
+                   parse_attachment_fixture(dc_string_cstr(&size_fixture), &attachment),
+                   "attachment SIZE_MAX accepted");
+    TEST_ASSERT_EQ(SIZE_MAX, attachment.size, "attachment SIZE_MAX retained");
+    dc_attachment_free(&attachment);
+#if SIZE_MAX < UINT64_MAX
+    TEST_ASSERT_EQ(
+        DC_OK,
+        dc_string_printf(&size_fixture,
+                         "{\"id\":\"1\",\"filename\":\"f\",\"size\":%" PRIu64
+                         ",\"url\":\"u\",\"proxy_url\":\"p\"}",
+                         (uint64_t)SIZE_MAX + UINT64_C(1)),
+        "attachment one-over-SIZE_MAX fixture formats");
+#else
+    TEST_ASSERT_EQ(
+        DC_OK,
+        dc_string_set_cstr(
+            &size_fixture,
+            "{\"id\":\"1\",\"filename\":\"f\",\"size\":18446744073709551616,"
+            "\"url\":\"u\",\"proxy_url\":\"p\"}"),
+        "attachment one-over-uint64 fixture assigns");
+#endif
+    TEST_ASSERT_EQ(DC_ERROR_INVALID_FORMAT,
+                   parse_attachment_fixture(dc_string_cstr(&size_fixture), &attachment),
+                   "attachment one-over-target size rejected");
+    dc_string_free(&size_fixture);
     TEST_ASSERT_EQ(DC_ERROR_INVALID_FORMAT,
                    parse_attachment_fixture(
                        "{\"id\":\"1\",\"filename\":\"f\",\"size\":1,\"url\":\"u\",\"proxy_url\":\"p\",\"height\":-1}",
@@ -1352,6 +1505,98 @@ static void test_embedded_json_models(void) {
     TEST_ASSERT_EQ(1, parsed_embed.has_author, "embed author present");
     TEST_ASSERT_EQ(1u, dc_vec_length(&parsed_embed.fields), "embed fields parse");
     dc_embed_free(&parsed_embed);
+
+    TEST_ASSERT_EQ(DC_OK, parse_embed_fixture("{}", &parsed_embed),
+                   "embed missing numeric fields defaults to zero");
+    TEST_ASSERT_EQ(0, parsed_embed.color, "embed missing color defaults to zero");
+    dc_embed_free(&parsed_embed);
+    static const struct {
+        const char* prefix;
+        const char* suffix;
+    } embed_numeric_fields[] = {
+        { "{\"color\":", "}" },
+        { "{\"image\":{\"url\":\"u\",\"height\":", "}}" },
+        { "{\"image\":{\"url\":\"u\",\"width\":", "}}" },
+        { "{\"thumbnail\":{\"url\":\"u\",\"height\":", "}}" },
+        { "{\"thumbnail\":{\"url\":\"u\",\"width\":", "}}" },
+        { "{\"video\":{\"height\":", "}}" },
+        { "{\"video\":{\"width\":", "}}" }
+    };
+    _Static_assert(INT_MAX < INT64_MAX,
+                   "embed one-over-int tests require int narrower than int64_t");
+    dc_string_t embed_numeric_json;
+    TEST_ASSERT_EQ(DC_OK, dc_string_init(&embed_numeric_json),
+                   "embed numeric matrix fixture initializes");
+    for (size_t i = 0;
+         i < sizeof(embed_numeric_fields) / sizeof(embed_numeric_fields[0]); i++) {
+        TEST_ASSERT_EQ(DC_OK,
+                       dc_string_printf(&embed_numeric_json, "%snull%s",
+                                        embed_numeric_fields[i].prefix,
+                                        embed_numeric_fields[i].suffix),
+                       "embed null numeric fixture formats");
+        TEST_ASSERT_EQ(DC_OK,
+                       parse_embed_fixture(dc_string_cstr(&embed_numeric_json), &parsed_embed),
+                       "embed null numeric field defaults to zero");
+        dc_embed_free(&parsed_embed);
+
+        TEST_ASSERT_EQ(DC_OK,
+                       dc_string_printf(&embed_numeric_json, "%s\"large\"%s",
+                                        embed_numeric_fields[i].prefix,
+                                        embed_numeric_fields[i].suffix),
+                       "embed wrong-type numeric fixture formats");
+        TEST_ASSERT_EQ(DC_ERROR_INVALID_FORMAT,
+                       parse_embed_fixture(dc_string_cstr(&embed_numeric_json), &parsed_embed),
+                       "embed wrong-type numeric field is rejected");
+
+        TEST_ASSERT_EQ(DC_OK,
+                       dc_string_printf(&embed_numeric_json, "%s-1%s",
+                                        embed_numeric_fields[i].prefix,
+                                        embed_numeric_fields[i].suffix),
+                       "embed negative numeric fixture formats");
+        TEST_ASSERT_EQ(DC_ERROR_INVALID_FORMAT,
+                       parse_embed_fixture(dc_string_cstr(&embed_numeric_json), &parsed_embed),
+                       "embed negative numeric field is rejected");
+
+        TEST_ASSERT_EQ(DC_OK,
+                       dc_string_printf(&embed_numeric_json, "%s%" PRId64 "%s",
+                                        embed_numeric_fields[i].prefix,
+                                        (int64_t)INT_MAX,
+                                        embed_numeric_fields[i].suffix),
+                       "embed INT_MAX fixture formats");
+        TEST_ASSERT_EQ(DC_OK,
+                       parse_embed_fixture(dc_string_cstr(&embed_numeric_json), &parsed_embed),
+                       "embed INT_MAX numeric field is accepted");
+        dc_embed_free(&parsed_embed);
+
+        TEST_ASSERT_EQ(DC_OK,
+                       dc_string_printf(&embed_numeric_json, "%s%" PRId64 "%s",
+                                        embed_numeric_fields[i].prefix,
+                                        (int64_t)INT_MAX + INT64_C(1),
+                                        embed_numeric_fields[i].suffix),
+                       "embed one-over-INT_MAX fixture formats");
+        TEST_ASSERT_EQ(DC_ERROR_INVALID_FORMAT,
+                       parse_embed_fixture(dc_string_cstr(&embed_numeric_json), &parsed_embed),
+                       "embed one-over-INT_MAX numeric field is rejected");
+    }
+    dc_string_free(&embed_numeric_json);
+
+    TEST_ASSERT_EQ(DC_OK,
+                   parse_embed_fixture("{\"timestamp\":null}", &parsed_embed),
+                   "embed null timestamp accepted");
+    dc_embed_free(&parsed_embed);
+    TEST_ASSERT_EQ(DC_OK,
+                   parse_embed_fixture(
+                       "{\"timestamp\":\"2024-02-29T23:59:59.999+14:00\"}",
+                       &parsed_embed),
+                   "embed valid timestamp accepted");
+    dc_embed_free(&parsed_embed);
+    TEST_ASSERT_NEQ(DC_OK,
+                    parse_embed_fixture("{\"timestamp\":\"2023-02-29T00:00:00Z\"}",
+                                        &parsed_embed),
+                    "embed invalid timestamp rejected");
+    TEST_ASSERT_EQ(DC_ERROR_INVALID_FORMAT,
+                   parse_embed_fixture("{\"timestamp\":123}", &parsed_embed),
+                   "embed numeric timestamp rejected");
     TEST_ASSERT_EQ(DC_ERROR_INVALID_FORMAT, parse_embed_fixture("[]", &parsed_embed),
                    "embed root array rejected");
     TEST_ASSERT_EQ(DC_ERROR_INVALID_FORMAT,
@@ -1449,6 +1694,28 @@ static void test_embedded_json_models(void) {
                    "component numeric string value rejected");
 }
 
+static dc_status_t build_nested_message_json(size_t node_count, dc_string_t* json) {
+    static const char prefix[] =
+        "{\"id\":\"1\",\"channel_id\":\"2\","
+        "\"author\":{\"id\":\"3\",\"username\":\"u\"},"
+        "\"timestamp\":\"2024-01-01T00:00:00Z\",\"referenced_message\":";
+    static const char leaf[] =
+        "{\"id\":\"1\",\"channel_id\":\"2\","
+        "\"author\":{\"id\":\"3\",\"username\":\"u\"},"
+        "\"timestamp\":\"2024-01-01T00:00:00Z\"}";
+    if (!json) return DC_ERROR_NULL_POINTER;
+    if (node_count == 0u) return DC_ERROR_INVALID_PARAM;
+    dc_status_t st = dc_string_clear(json);
+    for (size_t i = 1; st == DC_OK && i < node_count; i++) {
+        st = dc_string_append_cstr(json, prefix);
+    }
+    if (st == DC_OK) st = dc_string_append_cstr(json, leaf);
+    for (size_t i = 1; st == DC_OK && i < node_count; i++) {
+        st = dc_string_append_char(json, '}');
+    }
+    return st;
+}
+
 static void test_message_model(void) {
     TEST_ASSERT_EQ(DC_ERROR_NULL_POINTER, dc_message_from_json(NULL, NULL),
                    "message parser rejects NULL arguments");
@@ -1458,14 +1725,30 @@ static void test_message_model(void) {
         "\"author\":{\"id\":\"100\",\"username\":\"author\",\"global_name\":\"Author\"},"
         "\"content\":\"Hello\",\"timestamp\":\"2024-01-01T00:00:00.000Z\","
         "\"edited_timestamp\":\"2024-01-01T00:01:00Z\",\"tts\":true,"
-        "\"mention_everyone\":true,\"pinned\":true,\"type\":46,\"flags\":4294967295,"
+        "\"mention_everyone\":true,\"pinned\":true,\"type\":46,"
+        "\"flags\":18446744073709551615,"
         "\"webhook_id\":\"902\",\"application_id\":\"903\","
         "\"application\":{\"id\":\"903\",\"name\":\"App\"},\"mention_roles\":[\"10\",\"20\"],"
         "\"thread\":{\"id\":\"904\",\"type\":11,\"name\":\"thread\"},"
         "\"components\":[{\"type\":2,\"custom_id\":\"button\",\"style\":1,\"label\":\"Click\"}],"
-        "\"attachments\":[{\"id\":\"905\",\"filename\":\"a.txt\",\"size\":5,"
-        "\"url\":\"https://cdn.example/a\",\"proxy_url\":\"https://proxy.example/a\"}],"
-        "\"embeds\":[{\"title\":\"Embedded\",\"fields\":[{\"name\":\"N\",\"value\":\"V\"}]}],"
+        "\"attachments\":[{\"id\":\"905\",\"filename\":\"a.txt\",\"description\":\"\","
+        "\"content_type\":\"text/plain\",\"size\":5,\"url\":\"https://cdn.example/a\","
+        "\"proxy_url\":\"https://proxy.example/a\",\"height\":64,\"width\":32,"
+        "\"ephemeral\":true}],"
+        "\"embeds\":[{\"title\":\"Embedded\",\"type\":\"rich\",\"description\":\"Body\","
+        "\"url\":\"https://example/embed\",\"timestamp\":\"2024-01-01T00:00:00Z\","
+        "\"color\":1122867,\"footer\":{\"text\":\"Footer\",\"icon_url\":\"\","
+        "\"proxy_icon_url\":\"https://proxy/footer\"},"
+        "\"image\":{\"url\":\"https://image\",\"proxy_url\":\"https://proxy/image\","
+        "\"height\":480,\"width\":640},"
+        "\"thumbnail\":{\"url\":\"https://thumb\",\"proxy_url\":null,"
+        "\"height\":120,\"width\":160},"
+        "\"video\":{\"url\":\"https://video\",\"proxy_url\":\"\","
+        "\"height\":720,\"width\":1280},"
+        "\"provider\":{\"name\":\"Provider\",\"url\":\"https://provider\"},"
+        "\"author\":{\"name\":\"Embed Author\",\"url\":\"https://author\","
+        "\"icon_url\":\"https://icon\",\"proxy_icon_url\":\"https://proxy/icon\"},"
+        "\"fields\":[{\"name\":\"N\",\"value\":\"V\",\"inline\":true}]}],"
         "\"mentions\":[{\"id\":\"101\",\"username\":\"mentioned\","
         "\"member\":{\"nick\":\"M\",\"roles\":[\"10\"],\"joined_at\":\"2024-01-01T00:00:00Z\"}}],"
         "\"message_reference\":{\"type\":1,\"message_id\":\"800\",\"channel_id\":\"801\","
@@ -1492,7 +1775,7 @@ static void test_message_model(void) {
     TEST_ASSERT_EQ(DC_OK, dc_message_from_json(json, &message), "full message parses");
     TEST_ASSERT_EQ(900ULL, message.id, "message id parses");
     TEST_ASSERT_EQ(901ULL, message.channel_id, "message channel id parses");
-    TEST_ASSERT_EQ(UINT32_MAX, message.flags, "message maximum parsed flags retained");
+    TEST_ASSERT_EQ(UINT64_MAX, message.flags, "message maximum parsed flags retained");
     TEST_ASSERT_EQ(1, message.webhook_id.is_set, "message webhook id present");
     TEST_ASSERT_EQ(1, message.has_application, "message raw application captured");
     TEST_ASSERT_EQ(2u, dc_vec_length(&message.mention_roles), "message role mentions parse");
@@ -1560,6 +1843,107 @@ static void test_message_model(void) {
     TEST_ASSERT_EQ(message.flags, roundtrip.flags, "message roundtrip preserves flags");
     TEST_ASSERT_EQ(dc_vec_length(&message.components), dc_vec_length(&roundtrip.components),
                    "message roundtrip preserves components");
+    TEST_ASSERT_EQ(dc_vec_length(&message.attachments),
+                   dc_vec_length(&roundtrip.attachments),
+                   "message roundtrip preserves attachments");
+    TEST_ASSERT_EQ(dc_vec_length(&message.embeds), dc_vec_length(&roundtrip.embeds),
+                   "message roundtrip preserves embeds");
+    TEST_ASSERT_EQ(dc_vec_length(&message.mentions), dc_vec_length(&roundtrip.mentions),
+                   "message roundtrip preserves mentions");
+    TEST_ASSERT_EQ(1, roundtrip.has_message_reference,
+                   "message roundtrip preserves reference presence");
+    TEST_ASSERT_EQ(0, roundtrip.message_reference.fail_if_not_exists,
+                   "message roundtrip preserves false reference failure policy");
+    TEST_ASSERT_NOT_NULL(roundtrip.referenced_message,
+                         "message roundtrip preserves referenced message");
+    if (roundtrip.referenced_message) {
+        TEST_ASSERT_EQ(800ULL, roundtrip.referenced_message->id,
+                       "message roundtrip preserves referenced message id");
+        TEST_ASSERT_STR_EQ("Earlier",
+                           dc_string_cstr(&roundtrip.referenced_message->content),
+                           "message roundtrip preserves referenced message content");
+    }
+    const dc_attachment_t* roundtrip_attachment =
+        (const dc_attachment_t*)dc_vec_at(&roundtrip.attachments, (size_t)0);
+    TEST_ASSERT_NOT_NULL(roundtrip_attachment,
+                         "message roundtrip attachment remains accessible");
+    if (roundtrip_attachment) {
+        TEST_ASSERT_EQ(905ULL, roundtrip_attachment->id,
+                       "message roundtrip preserves attachment id");
+        TEST_ASSERT_EQ((size_t)5, roundtrip_attachment->size,
+                       "message roundtrip preserves attachment size");
+        TEST_ASSERT_EQ(0, roundtrip_attachment->description.is_null,
+                       "message roundtrip preserves non-null empty attachment description");
+        TEST_ASSERT_STR_EQ("", dc_string_cstr(&roundtrip_attachment->description.value),
+                           "message roundtrip preserves empty attachment description");
+        TEST_ASSERT_STR_EQ("text/plain",
+                           dc_string_cstr(&roundtrip_attachment->content_type.value),
+                           "message roundtrip preserves attachment content type");
+        TEST_ASSERT_EQ(1, roundtrip_attachment->height.is_set,
+                       "message roundtrip preserves attachment height presence");
+        TEST_ASSERT_EQ(64ULL, roundtrip_attachment->height.value,
+                       "message roundtrip preserves attachment height");
+        TEST_ASSERT_EQ(32ULL, roundtrip_attachment->width.value,
+                       "message roundtrip preserves attachment width");
+        TEST_ASSERT_EQ(1, roundtrip_attachment->ephemeral,
+                       "message roundtrip preserves attachment ephemeral flag");
+    }
+    const dc_embed_t* roundtrip_embed =
+        (const dc_embed_t*)dc_vec_at(&roundtrip.embeds, (size_t)0);
+    TEST_ASSERT_NOT_NULL(roundtrip_embed, "message roundtrip embed remains accessible");
+    if (roundtrip_embed) {
+        TEST_ASSERT_STR_EQ("Embedded", dc_string_cstr(&roundtrip_embed->title.value),
+                           "message roundtrip preserves embed title");
+        TEST_ASSERT_STR_EQ("rich", dc_string_cstr(&roundtrip_embed->type.value),
+                           "message roundtrip preserves embed type");
+        TEST_ASSERT_STR_EQ("2024-01-01T00:00:00Z",
+                           dc_string_cstr(&roundtrip_embed->timestamp.value),
+                           "message roundtrip preserves embed timestamp");
+        TEST_ASSERT_EQ(1122867, roundtrip_embed->color,
+                       "message roundtrip preserves embed color");
+        TEST_ASSERT_EQ(1, roundtrip_embed->has_footer,
+                       "message roundtrip preserves embed footer");
+        TEST_ASSERT_EQ(0, roundtrip_embed->footer.icon_url.is_null,
+                       "message roundtrip preserves non-null empty footer icon");
+        TEST_ASSERT_EQ(1, roundtrip_embed->has_image,
+                       "message roundtrip preserves embed image");
+        TEST_ASSERT_EQ(480, roundtrip_embed->image.height,
+                       "message roundtrip preserves embed image height");
+        TEST_ASSERT_EQ(1, roundtrip_embed->has_thumbnail,
+                       "message roundtrip preserves embed thumbnail");
+        TEST_ASSERT_EQ(1, roundtrip_embed->thumbnail.proxy_url.is_null,
+                       "message roundtrip preserves nullable thumbnail proxy");
+        TEST_ASSERT_EQ(1, roundtrip_embed->has_video,
+                       "message roundtrip preserves embed video");
+        TEST_ASSERT_EQ(0, roundtrip_embed->video.proxy_url.is_null,
+                       "message roundtrip preserves non-null empty video proxy");
+        TEST_ASSERT_EQ(1, roundtrip_embed->has_provider,
+                       "message roundtrip preserves embed provider");
+        TEST_ASSERT_EQ(1, roundtrip_embed->has_author,
+                       "message roundtrip preserves embed author");
+        TEST_ASSERT_EQ(1u, dc_vec_length(&roundtrip_embed->fields),
+                       "message roundtrip preserves embed fields");
+        const dc_embed_field_t* roundtrip_field =
+            (const dc_embed_field_t*)dc_vec_at(&roundtrip_embed->fields, (size_t)0);
+        TEST_ASSERT_NOT_NULL(roundtrip_field,
+                             "message roundtrip embed field remains accessible");
+        if (roundtrip_field) {
+            TEST_ASSERT_EQ(1, roundtrip_field->is_inline,
+                           "message roundtrip preserves inline embed field");
+        }
+    }
+    const dc_guild_member_t* roundtrip_mention =
+        (const dc_guild_member_t*)dc_vec_at(&roundtrip.mentions, (size_t)0);
+    TEST_ASSERT_NOT_NULL(roundtrip_mention,
+                         "message roundtrip mention remains accessible");
+    if (roundtrip_mention) {
+        TEST_ASSERT_EQ(101ULL, roundtrip_mention->user.id,
+                       "message roundtrip preserves mentioned user id");
+        TEST_ASSERT_STR_EQ("M", dc_string_cstr(&roundtrip_mention->nick.value),
+                           "message roundtrip preserves mentioned member nick");
+        TEST_ASSERT_EQ(1u, dc_vec_length(&roundtrip_mention->roles),
+                       "message roundtrip preserves mentioned member roles");
+    }
     TEST_ASSERT_EQ(dc_vec_length(&message.reactions), dc_vec_length(&roundtrip.reactions),
                    "message roundtrip preserves reactions");
     TEST_ASSERT_EQ(dc_vec_length(&message.sticker_items),
@@ -1572,6 +1956,16 @@ static void test_message_model(void) {
                    "message roundtrip preserves subscription data");
     TEST_ASSERT_EQ(1, roundtrip.has_call, "message roundtrip preserves call");
     TEST_ASSERT_EQ(1, roundtrip.has_activity, "message roundtrip preserves activity");
+    dc_message_free(&roundtrip);
+
+    message.message_reference.fail_if_not_exists = 1;
+    TEST_ASSERT_EQ(DC_OK, dc_message_to_json(&message, &serialized),
+                   "message with true reference policy serializes");
+    memset(&roundtrip, 0, sizeof(roundtrip));
+    TEST_ASSERT_EQ(DC_OK, dc_message_from_json(dc_string_cstr(&serialized), &roundtrip),
+                   "message with true reference policy reparses");
+    TEST_ASSERT_EQ(1, roundtrip.message_reference.fail_if_not_exists,
+                   "message roundtrip preserves true reference failure policy");
     dc_message_free(&roundtrip);
     dc_string_free(&serialized);
     dc_message_free(&message);
@@ -1590,7 +1984,264 @@ static void test_message_model(void) {
     TEST_ASSERT_EQ(DC_MESSAGE_TYPE_DEFAULT, minimal.type, "minimal message type defaults normal");
     TEST_ASSERT_EQ(1, minimal.edited_timestamp.is_null,
                    "minimal message edited timestamp defaults null");
+    TEST_ASSERT_EQ(DC_OK, dc_string_init(&serialized),
+                   "minimal message serialization output initializes");
+    TEST_ASSERT_EQ(DC_OK, dc_message_to_json(&minimal, &serialized),
+                   "minimal message serializes with empty collections");
+    dc_json_doc_t minimal_document;
+    TEST_ASSERT_EQ(DC_OK, dc_json_parse(dc_string_cstr(&serialized), &minimal_document),
+                   "minimal serialized message parses as JSON");
+    TEST_ASSERT_EQ(0u, yyjson_arr_size(yyjson_obj_get(minimal_document.root, "attachments")),
+                   "minimal message emits empty attachments");
+    TEST_ASSERT_EQ(0u, yyjson_arr_size(yyjson_obj_get(minimal_document.root, "embeds")),
+                   "minimal message emits empty embeds");
+    TEST_ASSERT_EQ(0u, yyjson_arr_size(yyjson_obj_get(minimal_document.root, "mentions")),
+                   "minimal message emits empty mentions");
+    dc_json_doc_free(&minimal_document);
+    dc_string_free(&serialized);
     dc_message_free(&minimal);
+
+    dc_string_t flags_json;
+    TEST_ASSERT_EQ(DC_OK, dc_string_init(&flags_json),
+                   "message flags boundary fixture initializes");
+    for (size_t i = 0;
+         i < sizeof(test_flag_boundaries) / sizeof(test_flag_boundaries[0]); i++) {
+        TEST_ASSERT_EQ(
+            DC_OK,
+            dc_string_printf(
+                &flags_json,
+                "{\"id\":\"1\",\"channel_id\":\"2\","
+                "\"author\":{\"id\":\"3\",\"username\":\"u\"},"
+                "\"timestamp\":\"2024-01-01T00:00:00Z\",\"flags\":%" PRIu64 "}",
+                test_flag_boundaries[i]),
+            "message flags boundary fixture formats");
+        dc_message_t boundary_message;
+        memset(&boundary_message, 0, sizeof(boundary_message));
+        TEST_ASSERT_EQ(DC_OK,
+                       dc_message_from_json(dc_string_cstr(&flags_json),
+                                            &boundary_message),
+                       "message accepts declared uint64 flag boundary");
+        TEST_ASSERT_EQ(test_flag_boundaries[i], boundary_message.flags,
+                       "message retains uint64 flag boundary");
+        dc_message_free(&boundary_message);
+    }
+    dc_string_free(&flags_json);
+
+    static const char* strict_message_array_fields[] = {
+        "attachments", "embeds", "mentions", "reactions", "sticker_items",
+        "mention_channels"
+    };
+    dc_string_t strict_message_json;
+    TEST_ASSERT_EQ(DC_OK, dc_string_init(&strict_message_json),
+                   "strict message container fixture initializes");
+    for (size_t i = 0;
+         i < sizeof(strict_message_array_fields) /
+                 sizeof(strict_message_array_fields[0]);
+         i++) {
+        TEST_ASSERT_EQ(
+            DC_OK,
+            dc_string_printf(
+                &strict_message_json,
+                "{\"id\":\"1\",\"channel_id\":\"2\","
+                "\"author\":{\"id\":\"3\",\"username\":\"u\"},"
+                "\"timestamp\":\"2024-01-01T00:00:00Z\",\"%s\":null}",
+                strict_message_array_fields[i]),
+            "null message container fixture formats");
+        dc_message_t strict_message;
+        memset(&strict_message, 0, sizeof(strict_message));
+        TEST_ASSERT_EQ(DC_OK,
+                       dc_message_from_json(dc_string_cstr(&strict_message_json),
+                                            &strict_message),
+                       "null optional message container is accepted");
+        dc_message_free(&strict_message);
+
+        TEST_ASSERT_EQ(
+            DC_OK,
+            dc_string_printf(
+                &strict_message_json,
+                "{\"id\":\"1\",\"channel_id\":\"2\","
+                "\"author\":{\"id\":\"3\",\"username\":\"u\"},"
+                "\"timestamp\":\"2024-01-01T00:00:00Z\",\"%s\":[]}",
+                strict_message_array_fields[i]),
+            "empty message container fixture formats");
+        memset(&strict_message, 0, sizeof(strict_message));
+        TEST_ASSERT_EQ(DC_OK,
+                       dc_message_from_json(dc_string_cstr(&strict_message_json),
+                                            &strict_message),
+                       "empty optional message array is accepted");
+        dc_message_free(&strict_message);
+
+        TEST_ASSERT_EQ(
+            DC_OK,
+            dc_string_printf(
+                &strict_message_json,
+                "{\"id\":\"1\",\"channel_id\":\"2\","
+                "\"author\":{\"id\":\"3\",\"username\":\"u\"},"
+                "\"timestamp\":\"2024-01-01T00:00:00Z\",\"%s\":{}}",
+                strict_message_array_fields[i]),
+            "wrong message container fixture formats");
+        memset(&strict_message, 0, sizeof(strict_message));
+        TEST_ASSERT_EQ(DC_ERROR_INVALID_FORMAT,
+                       dc_message_from_json(dc_string_cstr(&strict_message_json),
+                                            &strict_message),
+                       "present wrong message container is rejected");
+
+        TEST_ASSERT_EQ(
+            DC_OK,
+            dc_string_printf(
+                &strict_message_json,
+                "{\"id\":\"1\",\"channel_id\":\"2\","
+                "\"author\":{\"id\":\"3\",\"username\":\"u\"},"
+                "\"timestamp\":\"2024-01-01T00:00:00Z\",\"%s\":[1]}",
+                strict_message_array_fields[i]),
+            "malformed message child fixture formats");
+        memset(&strict_message, 0, sizeof(strict_message));
+        TEST_ASSERT_EQ(DC_ERROR_INVALID_FORMAT,
+                       dc_message_from_json(dc_string_cstr(&strict_message_json),
+                                            &strict_message),
+                       "malformed message array child is rejected");
+    }
+
+    static const char* strict_reaction_fields[] = {
+        "\"count_details\":[]", "\"count_details\":{\"burst\":\"x\"}",
+        "\"emoji\":[]", "\"emoji\":{\"id\":1}",
+        "\"burst_colors\":{}", "\"burst_colors\":[1]"
+    };
+    for (size_t i = 0;
+         i < sizeof(strict_reaction_fields) / sizeof(strict_reaction_fields[0]);
+         i++) {
+        TEST_ASSERT_EQ(
+            DC_OK,
+            dc_string_printf(
+                &strict_message_json,
+                "{\"id\":\"1\",\"channel_id\":\"2\","
+                "\"author\":{\"id\":\"3\",\"username\":\"u\"},"
+                "\"timestamp\":\"2024-01-01T00:00:00Z\","
+                "\"reactions\":[{%s}]}",
+                strict_reaction_fields[i]),
+            "malformed reaction child fixture formats");
+        dc_message_t strict_message;
+        memset(&strict_message, 0, sizeof(strict_message));
+        TEST_ASSERT_EQ(DC_ERROR_INVALID_FORMAT,
+                       dc_message_from_json(dc_string_cstr(&strict_message_json),
+                                            &strict_message),
+                       "malformed reaction child is rejected");
+    }
+    static const char* valid_reaction_fields[] = {
+        "\"count_details\":null", "\"count_details\":{}", "\"emoji\":null",
+        "\"emoji\":{}", "\"burst_colors\":null", "\"burst_colors\":[]"
+    };
+    for (size_t i = 0;
+         i < sizeof(valid_reaction_fields) / sizeof(valid_reaction_fields[0]); i++) {
+        TEST_ASSERT_EQ(
+            DC_OK,
+            dc_string_printf(
+                &strict_message_json,
+                "{\"id\":\"1\",\"channel_id\":\"2\","
+                "\"author\":{\"id\":\"3\",\"username\":\"u\"},"
+                "\"timestamp\":\"2024-01-01T00:00:00Z\","
+                "\"reactions\":[{%s}]}",
+                valid_reaction_fields[i]),
+            "valid empty reaction child fixture formats");
+        dc_message_t strict_message;
+        memset(&strict_message, 0, sizeof(strict_message));
+        TEST_ASSERT_EQ(DC_OK,
+                       dc_message_from_json(dc_string_cstr(&strict_message_json),
+                                            &strict_message),
+                       "null or empty reaction child is accepted");
+        dc_message_free(&strict_message);
+    }
+    TEST_ASSERT_EQ(
+        DC_OK,
+        dc_string_set_cstr(
+            &strict_message_json,
+            "{\"id\":\"1\",\"channel_id\":\"2\","
+            "\"author\":{\"id\":\"3\",\"username\":\"u\"},"
+            "\"timestamp\":\"2024-01-01T00:00:00Z\","
+            "\"activity\":{\"type\":1,\"party_id\":null}}"),
+        "null activity party fixture assigns");
+    dc_message_t activity_message;
+    memset(&activity_message, 0, sizeof(activity_message));
+    TEST_ASSERT_EQ(DC_OK,
+                   dc_message_from_json(dc_string_cstr(&strict_message_json),
+                                        &activity_message),
+                   "null activity party id is accepted");
+    TEST_ASSERT_EQ(0, activity_message.activity.party_id.is_set,
+                   "null activity party id remains unset");
+    dc_message_free(&activity_message);
+    TEST_ASSERT_EQ(
+        DC_OK,
+        dc_string_set_cstr(
+            &strict_message_json,
+            "{\"id\":\"1\",\"channel_id\":\"2\","
+            "\"author\":{\"id\":\"3\",\"username\":\"u\"},"
+            "\"timestamp\":\"2024-01-01T00:00:00Z\","
+            "\"activity\":{\"type\":1,\"party_id\":[]}}"),
+        "wrong activity party fixture assigns");
+    memset(&activity_message, 0, sizeof(activity_message));
+    TEST_ASSERT_EQ(DC_ERROR_INVALID_FORMAT,
+                   dc_message_from_json(dc_string_cstr(&strict_message_json),
+                                        &activity_message),
+                   "wrong-type activity party id is rejected");
+    dc_string_free(&strict_message_json);
+
+    dc_string_t nested_json;
+    dc_string_t nested_output;
+    TEST_ASSERT_EQ(DC_OK, dc_string_init(&nested_json),
+                   "nested message JSON builder initializes");
+    TEST_ASSERT_EQ(DC_OK, dc_string_init(&nested_output),
+                   "nested message serialization output initializes");
+    TEST_ASSERT_EQ(DC_OK, build_nested_message_json((size_t)16, &nested_json),
+                   "maximum-depth message JSON builds");
+    dc_message_t nested_message;
+    memset(&nested_message, 0, sizeof(nested_message));
+    TEST_ASSERT_EQ(DC_OK,
+                   dc_message_from_json(dc_string_cstr(&nested_json), &nested_message),
+                   "maximum referenced-message depth parses");
+    TEST_ASSERT_EQ(DC_OK, dc_message_to_json(&nested_message, &nested_output),
+                   "maximum referenced-message depth serializes");
+
+    dc_message_t* deepest = &nested_message;
+    for (size_t i = 1; i < (size_t)16; i++) {
+        TEST_ASSERT_NOT_NULL(deepest->referenced_message,
+                             "maximum-depth message chain remains linked");
+        if (!deepest->referenced_message) break;
+        deepest = deepest->referenced_message;
+    }
+    dc_message_t* extra = (dc_message_t*)dc_calloc((size_t)1, sizeof(*extra));
+    TEST_ASSERT_NOT_NULL(extra, "one-over-depth message node allocates");
+    if (extra) {
+        TEST_ASSERT_EQ(DC_OK, build_nested_message_json((size_t)1, &nested_json),
+                       "single extra message JSON builds");
+        TEST_ASSERT_EQ(DC_OK, dc_message_from_json(dc_string_cstr(&nested_json), extra),
+                       "single extra message parses");
+        deepest->referenced_message = extra;
+        TEST_ASSERT_EQ(DC_OK, dc_string_set_cstr(&nested_output, "sentinel"),
+                       "depth failure sentinel initializes");
+        TEST_ASSERT_EQ(DC_ERROR_INVALID_PARAM,
+                       dc_message_to_json(&nested_message, &nested_output),
+                       "one-over referenced-message serialization depth is rejected");
+        TEST_ASSERT_STR_EQ("sentinel", dc_string_cstr(&nested_output),
+                           "depth failure preserves serialization output");
+        deepest->referenced_message = NULL;
+        dc_message_free(extra);
+        dc_free(extra);
+    }
+    dc_message_free(&nested_message);
+
+    TEST_ASSERT_EQ(DC_OK, build_nested_message_json((size_t)17, &nested_json),
+                   "one-over-depth message JSON builds");
+    dc_message_t excessive_depth;
+    memset(&excessive_depth, 0, sizeof(excessive_depth));
+    TEST_ASSERT_EQ(DC_ERROR_INVALID_FORMAT,
+                   dc_message_from_json(dc_string_cstr(&nested_json), &excessive_depth),
+                   "one-over referenced-message parse depth is rejected");
+    TEST_ASSERT_EQ(0ULL, excessive_depth.id,
+                   "failed deep parser leaves caller output clean");
+    TEST_ASSERT_NULL(excessive_depth.referenced_message,
+                     "failed deep parser publishes no nested ownership");
+    dc_string_free(&nested_output);
+    dc_string_free(&nested_json);
 
     static const struct {
         const char* json;
@@ -1600,6 +2251,10 @@ static void test_message_model(void) {
         {"[]", DC_ERROR_INVALID_FORMAT, "message root array rejected"},
         {"{}", DC_ERROR_NOT_FOUND, "message missing id rejected"},
         {"{\"id\":\"1\"}", DC_ERROR_NOT_FOUND, "message missing channel rejected"},
+        {"{\"id\":\"0\",\"channel_id\":\"2\",\"author\":{\"id\":\"3\",\"username\":\"u\"},\"timestamp\":\"2024-01-01T00:00:00Z\"}",
+         DC_ERROR_INVALID_FORMAT, "message zero id rejected"},
+        {"{\"id\":\"1\",\"channel_id\":\"0\",\"author\":{\"id\":\"3\",\"username\":\"u\"},\"timestamp\":\"2024-01-01T00:00:00Z\"}",
+         DC_ERROR_INVALID_FORMAT, "message zero channel id rejected"},
         {"{\"id\":\"1\",\"channel_id\":\"2\"}", DC_ERROR_NOT_FOUND,
          "message missing author rejected"},
         {"{\"id\":\"1\",\"channel_id\":\"2\",\"author\":{\"id\":\"3\",\"username\":\"u\"}}",
@@ -1612,8 +2267,8 @@ static void test_message_model(void) {
          DC_ERROR_INVALID_FORMAT, "message invalid timestamp rejected"},
         {"{\"id\":\"1\",\"channel_id\":\"2\",\"author\":{\"id\":\"3\",\"username\":\"u\"},\"timestamp\":\"2024-01-01T00:00:00Z\",\"flags\":-1}",
          DC_ERROR_INVALID_FORMAT, "message negative flags rejected"},
-        {"{\"id\":\"1\",\"channel_id\":\"2\",\"author\":{\"id\":\"3\",\"username\":\"u\"},\"timestamp\":\"2024-01-01T00:00:00Z\",\"flags\":4294967296}",
-         DC_ERROR_INVALID_FORMAT, "message flags above u32 rejected"},
+        {"{\"id\":\"1\",\"channel_id\":\"2\",\"author\":{\"id\":\"3\",\"username\":\"u\"},\"timestamp\":\"2024-01-01T00:00:00Z\",\"flags\":18446744073709551616}",
+         DC_ERROR_INVALID_FORMAT, "message flags above u64 rejected"},
         {"{\"id\":\"1\",\"channel_id\":\"2\",\"author\":{\"id\":\"3\",\"username\":\"u\"},\"timestamp\":\"2024-01-01T00:00:00Z\",\"components\":{}}",
          DC_ERROR_INVALID_FORMAT, "message component object rejected"},
         {"{\"id\":\"1\",\"channel_id\":\"2\",\"author\":{\"id\":\"3\",\"username\":\"u\"},\"timestamp\":\"2024-01-01T00:00:00Z\",\"mention_roles\":[1]}",
@@ -1626,6 +2281,18 @@ static void test_message_model(void) {
          DC_ERROR_INVALID_FORMAT, "message interaction metadata array rejected"},
         {"{\"id\":\"1\",\"channel_id\":\"2\",\"author\":{\"id\":\"3\",\"username\":\"u\"},\"timestamp\":\"2024-01-01T00:00:00Z\",\"nonce\":true}",
          DC_ERROR_INVALID_FORMAT, "message boolean nonce rejected"},
+        {"{\"id\":\"1\",\"channel_id\":\"2\",\"author\":{\"id\":\"0\",\"username\":\"u\"},\"timestamp\":\"2024-01-01T00:00:00Z\"}",
+         DC_ERROR_INVALID_FORMAT, "message author zero id rejected"},
+        {"{\"id\":\"1\",\"channel_id\":\"2\",\"author\":{\"id\":\"3\",\"username\":\"u\"},\"timestamp\":\"2024-01-01T00:00:00Z\",\"attachments\":[{\"id\":\"0\",\"filename\":\"f\",\"size\":1,\"url\":\"u\",\"proxy_url\":\"p\"}]}",
+         DC_ERROR_INVALID_FORMAT, "message attachment zero id rejected"},
+        {"{\"id\":\"1\",\"channel_id\":\"2\",\"author\":{\"id\":\"3\",\"username\":\"u\"},\"timestamp\":\"2024-01-01T00:00:00Z\",\"mentions\":[{\"id\":\"0\",\"username\":\"u\"}]}",
+         DC_ERROR_INVALID_FORMAT, "message mention zero user id rejected"},
+        {"{\"id\":\"1\",\"channel_id\":\"2\",\"author\":{\"id\":\"3\",\"username\":\"u\"},\"timestamp\":\"2024-01-01T00:00:00Z\",\"sticker_items\":[{\"id\":\"0\",\"name\":\"s\",\"format_type\":1}]}",
+         DC_ERROR_INVALID_FORMAT, "message sticker zero id rejected"},
+        {"{\"id\":\"1\",\"channel_id\":\"2\",\"author\":{\"id\":\"3\",\"username\":\"u\"},\"timestamp\":\"2024-01-01T00:00:00Z\",\"mention_channels\":[{\"id\":\"0\",\"guild_id\":\"1\",\"type\":0,\"name\":\"c\"}]}",
+         DC_ERROR_INVALID_FORMAT, "message channel mention zero id rejected"},
+        {"{\"id\":\"1\",\"channel_id\":\"2\",\"author\":{\"id\":\"3\",\"username\":\"u\"},\"timestamp\":\"2024-01-01T00:00:00Z\",\"mention_channels\":[{\"id\":\"4\",\"guild_id\":\"0\",\"type\":0,\"name\":\"c\"}]}",
+         DC_ERROR_INVALID_FORMAT, "message channel mention zero guild id rejected"},
         {"{\"id\":\"1\",\"channel_id\":\"2\",\"author\":{\"id\":\"3\",\"username\":\"u\"},\"timestamp\":\"2024-01-01T00:00:00Z\",\"position\":2147483648}",
          DC_ERROR_INVALID_FORMAT, "message position above i32 rejected"},
         {"{\"id\":\"1\",\"channel_id\":\"2\",\"author\":{\"id\":\"3\",\"username\":\"u\"},\"timestamp\":\"2024-01-01T00:00:00Z\",\"role_subscription_data\":[]}",
@@ -1665,6 +2332,11 @@ static void test_message_model(void) {
                    "invalid raw poll string assigns");
     TEST_ASSERT_NEQ(DC_OK, dc_message_to_json(&invalid_raw, &serialized),
                     "message serializer rejects malformed raw JSON field");
+    invalid_raw.has_poll = 0;
+    invalid_raw.referenced_message = &invalid_raw;
+    TEST_ASSERT_EQ(DC_ERROR_INVALID_PARAM, dc_message_to_json(&invalid_raw, &serialized),
+                   "message serializer rejects referenced-message cycle");
+    invalid_raw.referenced_message = NULL;
     dc_string_free(&serialized);
     dc_message_free(&invalid_raw);
 

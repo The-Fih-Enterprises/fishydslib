@@ -156,6 +156,9 @@ static void test_multipart_upload_metadata(void) {
     TEST_ASSERT_EQ(DC_ERROR_INVALID_PARAM, dc_message_payload_add_upload(
                                                   &payload, 0u, "other.jpg", NULL),
                    "reject duplicate multipart index");
+    TEST_ASSERT_EQ(DC_OK, dc_message_payload_add_upload(
+                              &payload, 1u, "second.jpg", NULL),
+                   "add second typed upload metadata");
     TEST_ASSERT_EQ(DC_OK, dc_string_init(&json), "initialize upload JSON");
     TEST_ASSERT_EQ(DC_OK, dc_message_payload_to_json(&payload, &json),
                    "serialize upload metadata");
@@ -163,12 +166,15 @@ static void test_multipart_upload_metadata(void) {
                    "parse upload metadata JSON");
     yyjson_val* attachments = yyjson_obj_get(doc.root, "attachments");
     yyjson_val* attachment = yyjson_arr_get(attachments, (size_t)0u);
-    TEST_ASSERT_EQ(1u, yyjson_arr_size(attachments), "one upload serialized");
+    yyjson_val* second_attachment = yyjson_arr_get(attachments, (size_t)1u);
+    TEST_ASSERT_EQ(2u, yyjson_arr_size(attachments), "two uploads serialized");
     TEST_ASSERT_EQ(0u, yyjson_get_uint(yyjson_obj_get(attachment, "id")),
                    "multipart upload index serialized");
     TEST_ASSERT_STR_EQ("welcome.jpg",
                        yyjson_get_str(yyjson_obj_get(attachment, "filename")),
                        "multipart filename serialized");
+    TEST_ASSERT_EQ(1u, yyjson_get_uint(yyjson_obj_get(second_attachment, "id")),
+                   "second multipart upload index serialized");
     dc_json_doc_free(&doc);
     dc_string_free(&json);
     dc_message_payload_free(&payload);

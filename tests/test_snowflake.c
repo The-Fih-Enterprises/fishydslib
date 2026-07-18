@@ -34,6 +34,13 @@ int test_snowflake_main(void) {
 
     TEST_ASSERT_EQ(DC_OK, dc_snowflake_timestamp(custom, &out_ts), "timestamp extract");
     TEST_ASSERT_EQ(ts_ms, out_ts, "timestamp value");
+    TEST_ASSERT_EQ(123456789ULL, custom >> 22,
+                   "upper snowflake bits retain raw Discord-epoch offset");
+    TEST_ASSERT_EQ(DC_OK,
+                   dc_snowflake_timestamp((dc_snowflake_t)0, &out_ts),
+                   "zero timestamp bits extract successfully");
+    TEST_ASSERT_EQ(DC_DISCORD_EPOCH, out_ts,
+                   "zero timestamp bits map to Discord epoch in Unix milliseconds");
     TEST_ASSERT_EQ(DC_OK, dc_snowflake_worker_id(custom, &worker), "worker extract");
     TEST_ASSERT_EQ(5, worker, "worker value");
     TEST_ASSERT_EQ(DC_OK, dc_snowflake_process_id(custom, &process), "process extract");

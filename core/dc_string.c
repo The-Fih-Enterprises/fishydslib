@@ -27,6 +27,7 @@ static void dc_secure_zero(void* ptr, size_t len) {
         p[i] = 0;
     }
 #endif
+}
 
 #if defined(__JEMALLOC__)
 __attribute__((weak))

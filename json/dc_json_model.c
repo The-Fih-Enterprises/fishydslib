@@ -13,6 +13,8 @@
 #include <string.h>
 #include <yyjson.h>
 
+#define DC_JSON_MESSAGE_MAX_REFERENCE_DEPTH ((size_t)16)
+
 static dc_status_t dc_json_copy_cstr(dc_string_t* dst, const char* src) {
     if (!dst) return DC_ERROR_NULL_POINTER;
     return dc_string_set_cstr(dst, src ? src : "");
@@ -66,6 +68,26 @@ static dc_status_t dc_int64_to_u32_checked(int64_t val, uint32_t* out) {
     if (!out) return DC_ERROR_NULL_POINTER;
     if (val < 0 || val > (int64_t)UINT32_MAX) return DC_ERROR_INVALID_FORMAT;
     *out = (uint32_t)val;
+    return DC_OK;
+}
+
+static dc_status_t dc_json_get_required_snowflake(yyjson_val* obj,
+                                                   const char* key,
+                                                   dc_snowflake_t* out) {
+    dc_status_t st = dc_json_get_snowflake(obj, key, out);
+    if (st != DC_OK) return st;
+    return dc_snowflake_is_valid(*out) ? DC_OK : DC_ERROR_INVALID_FORMAT;
+}
+
+static dc_status_t dc_json_get_nonnegative_int_opt(yyjson_val* obj,
+                                                    const char* key,
+                                                    int* out) {
+    if (!obj || !key || !out) return DC_ERROR_NULL_POINTER;
+    int64_t value = 0;
+    dc_status_t st = dc_json_get_int64_opt(obj, key, &value, INT64_C(0));
+    if (st != DC_OK) return st;
+    if (value < 0 || value > (int64_t)INT_MAX) return DC_ERROR_INVALID_FORMAT;
+    *out = (int)value;
     return DC_OK;
 }
 
@@ -194,7 +216,7 @@ static dc_status_t dc_json_parse_permission_overwrites(yyjson_val* arr, dc_vec_t
         dc_permission_overwrite_t ow;
         memset(&ow, 0, sizeof(ow));
 
-        dc_status_t st = dc_json_get_snowflake(val, "id", &ow.id);
+        dc_status_t st = dc_json_get_required_snowflake(val, "id", &ow.id);
         if (st != DC_OK) return st;
 
         int64_t type_i64 = 0;
@@ -248,7 +270,7 @@ static dc_status_t dc_json_parse_forum_tags(yyjson_val* arr, dc_vec_t* out) {
         dc_status_t st = dc_channel_forum_tag_init(&tag);
         if (st != DC_OK) return st;
         dc_snowflake_t id = 0;
-        st = dc_json_get_snowflake(val, "id", &id);
+        st = dc_json_get_required_snowflake(val, "id", &id);
         if (st != DC_OK) {
             dc_channel_forum_tag_free(&tag);
             return st;
@@ -434,7 +456,7 @@ dc_status_t dc_json_model_user_from_val(yyjson_val* val, dc_user_t* user) {
     if (!yyjson_is_obj(val)) return DC_ERROR_INVALID_FORMAT;
 
     dc_snowflake_t id = 0;
-    dc_status_t st = dc_json_get_snowflake(val, "id", &id);
+    dc_status_t st = dc_json_get_required_snowflake(val, "id", &id);
     if (st != DC_OK) return st;
 
     const char* username = NULL;
@@ -563,7 +585,8 @@ dc_status_t dc_json_model_user_from_val(yyjson_val* val, dc_user_t* user) {
         if (st != DC_OK) return st;
         st = dc_json_copy_cstr(&user->avatar_decoration_data.asset, add_asset);
         if (st != DC_OK) return st;
-        st = dc_json_get_snowflake(add_obj, "sku_id", &user->avatar_decoration_data.sku_id);
+        st = dc_json_get_required_snowflake(add_obj, "sku_id",
+                                            &user->avatar_decoration_data.sku_id);
         if (st != DC_OK) return st;
     }
 
@@ -575,8 +598,8 @@ dc_status_t dc_json_model_user_from_val(yyjson_val* val, dc_user_t* user) {
         if (st != DC_OK) return st;
         if (nameplate_obj) {
             user->collectibles.has_nameplate = 1;
-            st = dc_json_get_snowflake(nameplate_obj, "sku_id",
-                                       &user->collectibles.nameplate.sku_id);
+            st = dc_json_get_required_snowflake(nameplate_obj, "sku_id",
+                                                 &user->collectibles.nameplate.sku_id);
             if (st != DC_OK) return st;
             const char* np_asset = NULL;
             st = dc_json_get_string(nameplate_obj, "asset", &np_asset);
@@ -689,7 +712,7 @@ dc_status_t dc_json_model_guild_member_from_val(yyjson_val* val, dc_guild_member
     if (st != DC_OK) return st;
 
     int64_t flags_i64 = 0;
-    st = dc_json_get_int64_opt(val, "flags", &flags_i64, (int64_t)0);
+    st = dc_json_get_int64_opt(val, "flags", &flags_i64, INT64_C(0));
     if (st != DC_OK) return st;
     uint32_t flags_u32 = 0;
     st = dc_int64_to_u32_checked(flags_i64, &flags_u32);
@@ -705,7 +728,7 @@ dc_status_t dc_json_model_role_from_val(yyjson_val* val, dc_role_t* role) {
 
     dc_status_t st = DC_OK;
     dc_snowflake_t id = 0;
-    st = dc_json_get_snowflake(val, "id", &id);
+    st = dc_json_get_required_snowflake(val, "id", &id);
     if (st != DC_OK) return st;
 
     const char* name = NULL;
@@ -741,11 +764,8 @@ dc_status_t dc_json_model_role_from_val(yyjson_val* val, dc_role_t* role) {
     st = dc_json_get_bool_opt(val, "mentionable", &mentionable, 0);
     if (st != DC_OK) return st;
 
-    int64_t flags_i64 = 0;
-    st = dc_json_get_int64_opt(val, "flags", &flags_i64, (int64_t)0);
-    if (st != DC_OK) return st;
-    uint32_t flags_u32 = 0;
-    st = dc_int64_to_u32_checked(flags_i64, &flags_u32);
+    uint64_t role_flags = 0;
+    st = dc_json_get_uint64_opt(val, "flags", &role_flags, UINT64_C(0));
     if (st != DC_OK) return st;
 
     role->id = id;
@@ -755,7 +775,7 @@ dc_status_t dc_json_model_role_from_val(yyjson_val* val, dc_role_t* role) {
     role->permissions = permissions;
     role->managed = managed;
     role->mentionable = mentionable;
-    role->flags = flags_u32;
+    role->flags = role_flags;
 
     st = dc_json_copy_cstr(&role->name, name);
     if (st != DC_OK) return st;
@@ -799,7 +819,7 @@ dc_status_t dc_json_model_channel_from_val(yyjson_val* val, dc_channel_t* channe
     if (!yyjson_is_obj(val)) return DC_ERROR_INVALID_FORMAT;
 
     dc_snowflake_t id = 0;
-    dc_status_t st = dc_json_get_snowflake(val, "id", &id);
+    dc_status_t st = dc_json_get_required_snowflake(val, "id", &id);
     if (st != DC_OK) return st;
 
     int64_t type_i64 = 0;
@@ -899,11 +919,8 @@ dc_status_t dc_json_model_channel_from_val(yyjson_val* val, dc_channel_t* channe
     st = dc_int64_to_int_checked(member_count_i64, &member_count);
     if (st != DC_OK) return st;
 
-    int64_t flags_i64 = 0;
-    st = dc_json_get_int64_opt(val, "flags", &flags_i64, 0LL);
-    if (st != DC_OK) return st;
-    uint32_t flags_u32 = 0;
-    st = dc_int64_to_u32_checked(flags_i64, &flags_u32);
+    uint64_t channel_flags = 0;
+    st = dc_json_get_uint64_opt(val, "flags", &channel_flags, UINT64_C(0));
     if (st != DC_OK) return st;
 
     int64_t total_sent_i64 = 0;
@@ -925,7 +942,7 @@ dc_status_t dc_json_model_channel_from_val(yyjson_val* val, dc_channel_t* channe
     channel->video_quality_mode = video_quality;
     channel->message_count = message_count;
     channel->member_count = member_count;
-    channel->flags = (uint64_t)flags_u32;
+    channel->flags = channel_flags;
     channel->total_message_sent = total_sent;
 
     st = dc_json_copy_cstr(&channel->name, name);
@@ -1054,7 +1071,8 @@ static dc_status_t dc_json_model_reaction_from_val(yyjson_val* val, dc_reaction_
     if (st != DC_OK) return st;
 
     yyjson_val* count_details_val = yyjson_obj_get(val, "count_details");
-    if (count_details_val && yyjson_is_obj(count_details_val)) {
+    if (count_details_val && !yyjson_is_null(count_details_val)) {
+        if (!yyjson_is_obj(count_details_val)) return DC_ERROR_INVALID_FORMAT;
         int64_t burst_i64 = 0, normal_i64 = 0;
         st = dc_json_get_int64_opt(count_details_val, "burst", &burst_i64, 0LL);
         if (st != DC_OK) return st;
@@ -1070,7 +1088,8 @@ static dc_status_t dc_json_model_reaction_from_val(yyjson_val* val, dc_reaction_
     }
 
     yyjson_val* emoji_val = yyjson_obj_get(val, "emoji");
-    if (emoji_val && yyjson_is_obj(emoji_val)) {
+    if (emoji_val && !yyjson_is_null(emoji_val)) {
+        if (!yyjson_is_obj(emoji_val)) return DC_ERROR_INVALID_FORMAT;
         st = dc_json_get_snowflake_optional_field(emoji_val, "id", &reaction->emoji_id);
         if (st != DC_OK) return st;
         const char* name = "";
@@ -1081,11 +1100,12 @@ static dc_status_t dc_json_model_reaction_from_val(yyjson_val* val, dc_reaction_
     }
 
     yyjson_val* burst_colors_val = yyjson_obj_get(val, "burst_colors");
-    if (burst_colors_val && yyjson_is_arr(burst_colors_val)) {
+    if (burst_colors_val && !yyjson_is_null(burst_colors_val)) {
+        if (!yyjson_is_arr(burst_colors_val)) return DC_ERROR_INVALID_FORMAT;
         size_t idx, max;
         yyjson_val* color_val;
         yyjson_arr_foreach(burst_colors_val, idx, max, color_val) {
-            if (!yyjson_is_str(color_val)) continue;
+            if (!yyjson_is_str(color_val)) return DC_ERROR_INVALID_FORMAT;
             dc_string_t color;
             st = dc_string_init(&color);
             if (st != DC_OK) return st;
@@ -1103,7 +1123,7 @@ static dc_status_t dc_json_model_sticker_item_from_val(yyjson_val* val, dc_stick
     if (!val || !item) return DC_ERROR_NULL_POINTER;
     if (!yyjson_is_obj(val)) return DC_ERROR_INVALID_FORMAT;
 
-    dc_status_t st = dc_json_get_snowflake(val, "id", &item->id);
+    dc_status_t st = dc_json_get_required_snowflake(val, "id", &item->id);
     if (st != DC_OK) return st;
 
     const char* name = "";
@@ -1127,9 +1147,9 @@ static dc_status_t dc_json_model_channel_mention_from_val(yyjson_val* val, dc_ch
     if (!val || !mention) return DC_ERROR_NULL_POINTER;
     if (!yyjson_is_obj(val)) return DC_ERROR_INVALID_FORMAT;
 
-    dc_status_t st = dc_json_get_snowflake(val, "id", &mention->id);
+    dc_status_t st = dc_json_get_required_snowflake(val, "id", &mention->id);
     if (st != DC_OK) return st;
-    st = dc_json_get_snowflake(val, "guild_id", &mention->guild_id);
+    st = dc_json_get_required_snowflake(val, "guild_id", &mention->guild_id);
     if (st != DC_OK) return st;
 
     int64_t type_i64 = 0;
@@ -1153,7 +1173,8 @@ static dc_status_t dc_json_model_role_subscription_data_from_val(yyjson_val* val
     if (!val || !data) return DC_ERROR_NULL_POINTER;
     if (!yyjson_is_obj(val)) return DC_ERROR_INVALID_FORMAT;
 
-    dc_status_t st = dc_json_get_snowflake(val, "role_subscription_listing_id", &data->role_subscription_listing_id);
+    dc_status_t st = dc_json_get_required_snowflake(
+        val, "role_subscription_listing_id", &data->role_subscription_listing_id);
     if (st != DC_OK) return st;
 
     const char* tier_name = "";
@@ -1205,7 +1226,8 @@ static dc_status_t dc_json_model_message_activity_from_val(yyjson_val* val, dc_m
     activity->type = (dc_message_activity_type_t)type_int;
 
     yyjson_val* party_id_val = yyjson_obj_get(val, "party_id");
-    if (party_id_val && yyjson_is_str(party_id_val)) {
+    if (party_id_val && !yyjson_is_null(party_id_val)) {
+        if (!yyjson_is_str(party_id_val)) return DC_ERROR_INVALID_FORMAT;
         activity->party_id.is_set = 1;
         st = dc_json_copy_cstr(&activity->party_id.value, yyjson_get_str(party_id_val));
         if (st != DC_OK) return st;
@@ -1254,16 +1276,19 @@ static dc_status_t dc_json_get_optional_string_field(yyjson_val* obj, const char
     return DC_ERROR_INVALID_FORMAT;
 }
 
-dc_status_t dc_json_model_message_from_val(yyjson_val* val, dc_message_t* message) {
+static dc_status_t dc_json_model_message_from_val_internal(yyjson_val* val,
+                                                            dc_message_t* message,
+                                                            size_t depth) {
     if (!val || !message) return DC_ERROR_NULL_POINTER;
     if (!yyjson_is_obj(val)) return DC_ERROR_INVALID_FORMAT;
+    if (depth >= DC_JSON_MESSAGE_MAX_REFERENCE_DEPTH) return DC_ERROR_INVALID_FORMAT;
 
     dc_snowflake_t id = 0;
-    dc_status_t st = dc_json_get_snowflake(val, "id", &id);
+    dc_status_t st = dc_json_get_required_snowflake(val, "id", &id);
     if (st != DC_OK) return st;
 
     dc_snowflake_t channel_id = 0;
-    st = dc_json_get_snowflake(val, "channel_id", &channel_id);
+    st = dc_json_get_required_snowflake(val, "channel_id", &channel_id);
     if (st != DC_OK) return st;
 
     yyjson_val* author_val = yyjson_obj_get(val, "author");
@@ -1305,11 +1330,8 @@ dc_status_t dc_json_model_message_from_val(yyjson_val* val, dc_message_t* messag
     st = dc_int64_to_int_checked(type_i64, &type_int);
     if (st != DC_OK) return st;
 
-    int64_t flags_i64 = 0;
-    st = dc_json_get_int64_opt(val, "flags", &flags_i64, 0LL);
-    if (st != DC_OK) return st;
-    uint32_t flags_u32 = 0;
-    st = dc_int64_to_u32_checked(flags_i64, &flags_u32);
+    uint64_t message_flags = 0;
+    st = dc_json_get_uint64_opt(val, "flags", &message_flags, UINT64_C(0));
     if (st != DC_OK) return st;
 
     st = dc_json_copy_cstr(&message->content, content);
@@ -1323,7 +1345,7 @@ dc_status_t dc_json_model_message_from_val(yyjson_val* val, dc_message_t* messag
     message->mention_everyone = mention_everyone;
     message->pinned = pinned;
     message->type = (dc_message_type_t)type_int;
-    message->flags = (uint64_t)flags_u32;
+    message->flags = message_flags;
 
     st = dc_json_get_snowflake_optional_field(val, "webhook_id", &message->webhook_id);
     if (st != DC_OK) return st;
@@ -1373,7 +1395,8 @@ dc_status_t dc_json_model_message_from_val(yyjson_val* val, dc_message_t* messag
     }
 
     yyjson_val* attachments_val = yyjson_obj_get(val, "attachments");
-    if (attachments_val && yyjson_is_arr(attachments_val)) {
+    if (attachments_val && !yyjson_is_null(attachments_val)) {
+        if (!yyjson_is_arr(attachments_val)) return DC_ERROR_INVALID_FORMAT;
         size_t idx, max;
         yyjson_val* att_val;
         yyjson_arr_foreach(attachments_val, idx, max, att_val) {
@@ -1394,7 +1417,8 @@ dc_status_t dc_json_model_message_from_val(yyjson_val* val, dc_message_t* messag
     }
 
     yyjson_val* embeds_val = yyjson_obj_get(val, "embeds");
-    if (embeds_val && yyjson_is_arr(embeds_val)) {
+    if (embeds_val && !yyjson_is_null(embeds_val)) {
+        if (!yyjson_is_arr(embeds_val)) return DC_ERROR_INVALID_FORMAT;
         size_t idx, max;
         yyjson_val* emb_val;
         yyjson_arr_foreach(embeds_val, idx, max, emb_val) {
@@ -1415,7 +1439,8 @@ dc_status_t dc_json_model_message_from_val(yyjson_val* val, dc_message_t* messag
     }
 
     yyjson_val* mentions_val = yyjson_obj_get(val, "mentions");
-    if (mentions_val && yyjson_is_arr(mentions_val)) {
+    if (mentions_val && !yyjson_is_null(mentions_val)) {
+        if (!yyjson_is_arr(mentions_val)) return DC_ERROR_INVALID_FORMAT;
         size_t idx, max;
         yyjson_val* men_val;
         yyjson_arr_foreach(mentions_val, idx, max, men_val) {
@@ -1454,7 +1479,8 @@ dc_status_t dc_json_model_message_from_val(yyjson_val* val, dc_message_t* messag
             message->referenced_message = NULL;
             return st;
         }
-        st = dc_json_model_message_from_val(ref_msg_val, message->referenced_message);
+        st = dc_json_model_message_from_val_internal(
+            ref_msg_val, message->referenced_message, depth + (size_t)1);
         if (st != DC_OK) {
             dc_message_free(message->referenced_message);
             dc_free(message->referenced_message);
@@ -1483,7 +1509,8 @@ dc_status_t dc_json_model_message_from_val(yyjson_val* val, dc_message_t* messag
 
     /* reactions */
     yyjson_val* reactions_val = yyjson_obj_get(val, "reactions");
-    if (reactions_val && yyjson_is_arr(reactions_val)) {
+    if (reactions_val && !yyjson_is_null(reactions_val)) {
+        if (!yyjson_is_arr(reactions_val)) return DC_ERROR_INVALID_FORMAT;
         size_t idx, max;
         yyjson_val* react_val;
         yyjson_arr_foreach(reactions_val, idx, max, react_val) {
@@ -1505,7 +1532,8 @@ dc_status_t dc_json_model_message_from_val(yyjson_val* val, dc_message_t* messag
 
     /* sticker_items */
     yyjson_val* sticker_items_val = yyjson_obj_get(val, "sticker_items");
-    if (sticker_items_val && yyjson_is_arr(sticker_items_val)) {
+    if (sticker_items_val && !yyjson_is_null(sticker_items_val)) {
+        if (!yyjson_is_arr(sticker_items_val)) return DC_ERROR_INVALID_FORMAT;
         size_t idx, max;
         yyjson_val* si_val;
         yyjson_arr_foreach(sticker_items_val, idx, max, si_val) {
@@ -1527,7 +1555,8 @@ dc_status_t dc_json_model_message_from_val(yyjson_val* val, dc_message_t* messag
 
     /* mention_channels */
     yyjson_val* mention_channels_val = yyjson_obj_get(val, "mention_channels");
-    if (mention_channels_val && yyjson_is_arr(mention_channels_val)) {
+    if (mention_channels_val && !yyjson_is_null(mention_channels_val)) {
+        if (!yyjson_is_arr(mention_channels_val)) return DC_ERROR_INVALID_FORMAT;
         size_t idx, max;
         yyjson_val* mc_val;
         yyjson_arr_foreach(mention_channels_val, idx, max, mc_val) {
@@ -1592,6 +1621,10 @@ dc_status_t dc_json_model_message_from_val(yyjson_val* val, dc_message_t* messag
     return DC_OK;
 }
 
+dc_status_t dc_json_model_message_from_val(yyjson_val* val, dc_message_t* message) {
+    return dc_json_model_message_from_val_internal(val, message, (size_t)0);
+}
+
 static dc_status_t dc_json_mut_add_optional_snowflake(dc_json_mut_doc_t* doc, yyjson_mut_val* obj,
                                                       const char* key, const dc_optional_snowflake_t* opt) {
     if (!doc || !doc->doc || !obj || !key || !opt) return DC_ERROR_NULL_POINTER;
@@ -1617,7 +1650,6 @@ static dc_status_t dc_json_mut_add_nullable_string(dc_json_mut_doc_t* doc, yyjso
                                                    const char* key, const dc_nullable_string_t* val) {
     if (!doc || !doc->doc || !obj || !key || !val) return DC_ERROR_NULL_POINTER;
     if (val->is_null) return dc_json_mut_set_null(doc, obj, key);
-    if (dc_string_is_empty(&val->value)) return DC_OK;
     return dc_json_mut_set_string(doc, obj, key, dc_string_cstr(&val->value));
 }
 
@@ -1951,7 +1983,7 @@ dc_status_t dc_json_model_role_to_mut(dc_json_mut_doc_t* doc, yyjson_mut_val* ob
     st = dc_json_mut_set_bool(doc, obj, "mentionable", role->mentionable);
     if (st != DC_OK) return st;
     if (role->flags != 0) {
-        st = dc_json_mut_set_int64(doc, obj, "flags", (int64_t)role->flags);
+        st = dc_json_mut_set_uint64(doc, obj, "flags", role->flags);
         if (st != DC_OK) return st;
     }
 
@@ -2058,7 +2090,7 @@ dc_status_t dc_json_model_channel_to_mut(dc_json_mut_doc_t* doc, yyjson_mut_val*
         if (st != DC_OK) return st;
     }
     if (channel->flags != 0) {
-        st = dc_json_mut_set_int64(doc, obj, "flags", (int64_t)channel->flags);
+        st = dc_json_mut_set_uint64(doc, obj, "flags", channel->flags);
         if (st != DC_OK) return st;
     }
     if (channel->total_message_sent != 0) {
@@ -2096,9 +2128,203 @@ dc_status_t dc_json_model_channel_to_mut(dc_json_mut_doc_t* doc, yyjson_mut_val*
     return DC_OK;
 }
 
-dc_status_t dc_json_model_message_to_mut(dc_json_mut_doc_t* doc, yyjson_mut_val* obj, const dc_message_t* message) {
+static dc_status_t dc_json_model_attachment_to_mut(dc_json_mut_doc_t* doc,
+                                                    yyjson_mut_val* obj,
+                                                    const dc_attachment_t* attachment) {
+    if (!doc || !doc->doc || !obj || !attachment) return DC_ERROR_NULL_POINTER;
+    _Static_assert(sizeof(size_t) <= sizeof(uint64_t),
+                   "attachment sizes require size_t to fit in uint64_t");
+
+    dc_status_t st = dc_json_mut_set_snowflake(doc, obj, "id", attachment->id);
+    if (st != DC_OK) return st;
+    st = dc_json_mut_set_string(doc, obj, "filename",
+                                dc_string_cstr(&attachment->filename));
+    if (st != DC_OK) return st;
+    st = dc_json_mut_add_nullable_string(doc, obj, "description",
+                                         &attachment->description);
+    if (st != DC_OK) return st;
+    st = dc_json_mut_add_nullable_string(doc, obj, "content_type",
+                                         &attachment->content_type);
+    if (st != DC_OK) return st;
+    st = dc_json_mut_set_uint64(doc, obj, "size", (uint64_t)attachment->size);
+    if (st != DC_OK) return st;
+    st = dc_json_mut_set_string(doc, obj, "url", dc_string_cstr(&attachment->url));
+    if (st != DC_OK) return st;
+    st = dc_json_mut_set_string(doc, obj, "proxy_url",
+                                dc_string_cstr(&attachment->proxy_url));
+    if (st != DC_OK) return st;
+    if (attachment->height.is_set) {
+        st = dc_json_mut_set_uint64(doc, obj, "height", attachment->height.value);
+        if (st != DC_OK) return st;
+    }
+    if (attachment->width.is_set) {
+        st = dc_json_mut_set_uint64(doc, obj, "width", attachment->width.value);
+        if (st != DC_OK) return st;
+    }
+    return dc_json_mut_set_bool(doc, obj, "ephemeral", attachment->ephemeral);
+}
+
+static dc_status_t dc_json_model_embed_to_mut(dc_json_mut_doc_t* doc,
+                                               yyjson_mut_val* obj,
+                                               const dc_embed_t* embed) {
+    if (!doc || !doc->doc || !obj || !embed) return DC_ERROR_NULL_POINTER;
+    dc_status_t st = dc_json_mut_add_nullable_string(doc, obj, "title", &embed->title);
+    if (st != DC_OK) return st;
+    st = dc_json_mut_add_nullable_string(doc, obj, "type", &embed->type);
+    if (st != DC_OK) return st;
+    st = dc_json_mut_add_nullable_string(doc, obj, "description", &embed->description);
+    if (st != DC_OK) return st;
+    st = dc_json_mut_add_nullable_string(doc, obj, "url", &embed->url);
+    if (st != DC_OK) return st;
+    st = dc_json_mut_add_nullable_string(doc, obj, "timestamp", &embed->timestamp);
+    if (st != DC_OK) return st;
+    if (embed->color != 0) {
+        st = dc_json_mut_set_int64(doc, obj, "color", (int64_t)embed->color);
+        if (st != DC_OK) return st;
+    }
+
+    if (embed->has_footer) {
+        yyjson_mut_val* value = yyjson_mut_obj_add_obj(doc->doc, obj, "footer");
+        if (!value) return DC_ERROR_OUT_OF_MEMORY;
+        st = dc_json_mut_set_string(doc, value, "text", dc_string_cstr(&embed->footer.text));
+        if (st != DC_OK) return st;
+        st = dc_json_mut_add_nullable_string(doc, value, "icon_url", &embed->footer.icon_url);
+        if (st != DC_OK) return st;
+        st = dc_json_mut_add_nullable_string(doc, value, "proxy_icon_url",
+                                             &embed->footer.proxy_icon_url);
+        if (st != DC_OK) return st;
+    }
+    if (embed->has_image) {
+        yyjson_mut_val* value = yyjson_mut_obj_add_obj(doc->doc, obj, "image");
+        if (!value) return DC_ERROR_OUT_OF_MEMORY;
+        st = dc_json_mut_set_string(doc, value, "url", dc_string_cstr(&embed->image.url));
+        if (st != DC_OK) return st;
+        st = dc_json_mut_add_nullable_string(doc, value, "proxy_url", &embed->image.proxy_url);
+        if (st != DC_OK) return st;
+        st = dc_json_mut_set_int64(doc, value, "height", (int64_t)embed->image.height);
+        if (st != DC_OK) return st;
+        st = dc_json_mut_set_int64(doc, value, "width", (int64_t)embed->image.width);
+        if (st != DC_OK) return st;
+    }
+    if (embed->has_thumbnail) {
+        yyjson_mut_val* value = yyjson_mut_obj_add_obj(doc->doc, obj, "thumbnail");
+        if (!value) return DC_ERROR_OUT_OF_MEMORY;
+        st = dc_json_mut_set_string(doc, value, "url",
+                                    dc_string_cstr(&embed->thumbnail.url));
+        if (st != DC_OK) return st;
+        st = dc_json_mut_add_nullable_string(doc, value, "proxy_url",
+                                             &embed->thumbnail.proxy_url);
+        if (st != DC_OK) return st;
+        st = dc_json_mut_set_int64(doc, value, "height",
+                                   (int64_t)embed->thumbnail.height);
+        if (st != DC_OK) return st;
+        st = dc_json_mut_set_int64(doc, value, "width", (int64_t)embed->thumbnail.width);
+        if (st != DC_OK) return st;
+    }
+    if (embed->has_video) {
+        yyjson_mut_val* value = yyjson_mut_obj_add_obj(doc->doc, obj, "video");
+        if (!value) return DC_ERROR_OUT_OF_MEMORY;
+        st = dc_json_mut_add_nullable_string(doc, value, "url", &embed->video.url);
+        if (st != DC_OK) return st;
+        st = dc_json_mut_add_nullable_string(doc, value, "proxy_url", &embed->video.proxy_url);
+        if (st != DC_OK) return st;
+        st = dc_json_mut_set_int64(doc, value, "height", (int64_t)embed->video.height);
+        if (st != DC_OK) return st;
+        st = dc_json_mut_set_int64(doc, value, "width", (int64_t)embed->video.width);
+        if (st != DC_OK) return st;
+    }
+    if (embed->has_provider) {
+        yyjson_mut_val* value = yyjson_mut_obj_add_obj(doc->doc, obj, "provider");
+        if (!value) return DC_ERROR_OUT_OF_MEMORY;
+        st = dc_json_mut_add_nullable_string(doc, value, "name", &embed->provider.name);
+        if (st != DC_OK) return st;
+        st = dc_json_mut_add_nullable_string(doc, value, "url", &embed->provider.url);
+        if (st != DC_OK) return st;
+    }
+    if (embed->has_author) {
+        yyjson_mut_val* value = yyjson_mut_obj_add_obj(doc->doc, obj, "author");
+        if (!value) return DC_ERROR_OUT_OF_MEMORY;
+        st = dc_json_mut_set_string(doc, value, "name", dc_string_cstr(&embed->author.name));
+        if (st != DC_OK) return st;
+        st = dc_json_mut_add_nullable_string(doc, value, "url", &embed->author.url);
+        if (st != DC_OK) return st;
+        st = dc_json_mut_add_nullable_string(doc, value, "icon_url", &embed->author.icon_url);
+        if (st != DC_OK) return st;
+        st = dc_json_mut_add_nullable_string(doc, value, "proxy_icon_url",
+                                             &embed->author.proxy_icon_url);
+        if (st != DC_OK) return st;
+    }
+
+    yyjson_mut_val* fields = yyjson_mut_obj_add_arr(doc->doc, obj, "fields");
+    if (!fields) return DC_ERROR_OUT_OF_MEMORY;
+    for (size_t i = 0; i < dc_vec_length(&embed->fields); i++) {
+        const dc_embed_field_t* field = dc_vec_at(&embed->fields, i);
+        yyjson_mut_val* value = yyjson_mut_arr_add_obj(doc->doc, fields);
+        if (!field || !value) return field ? DC_ERROR_OUT_OF_MEMORY : DC_ERROR_INVALID_PARAM;
+        st = dc_json_mut_set_string(doc, value, "name", dc_string_cstr(&field->name));
+        if (st != DC_OK) return st;
+        st = dc_json_mut_set_string(doc, value, "value", dc_string_cstr(&field->value));
+        if (st != DC_OK) return st;
+        st = dc_json_mut_set_bool(doc, value, "inline", field->is_inline);
+        if (st != DC_OK) return st;
+    }
+    return DC_OK;
+}
+
+static dc_status_t dc_json_model_mention_to_mut(dc_json_mut_doc_t* doc,
+                                                 yyjson_mut_val* obj,
+                                                 const dc_guild_member_t* mention) {
+    if (!doc || !doc->doc || !obj || !mention) return DC_ERROR_NULL_POINTER;
+    dc_status_t st = dc_json_model_user_to_mut(doc, obj, &mention->user);
+    if (st != DC_OK) return st;
+
+    yyjson_mut_val* member = yyjson_mut_obj_add_obj(doc->doc, obj, "member");
+    if (!member) return DC_ERROR_OUT_OF_MEMORY;
+    st = dc_json_mut_add_nullable_string(doc, member, "nick", &mention->nick);
+    if (st != DC_OK) return st;
+    st = dc_json_mut_add_nullable_string(doc, member, "avatar", &mention->avatar);
+    if (st != DC_OK) return st;
+    st = dc_json_mut_add_nullable_string(doc, member, "banner", &mention->banner);
+    if (st != DC_OK) return st;
+    st = dc_json_mut_add_snowflake_array(doc, member, "roles", &mention->roles);
+    if (st != DC_OK) return st;
+    if (!dc_string_is_empty(&mention->joined_at)) {
+        st = dc_json_mut_set_string(doc, member, "joined_at",
+                                    dc_string_cstr(&mention->joined_at));
+        if (st != DC_OK) return st;
+    }
+    st = dc_json_mut_add_nullable_string(doc, member, "premium_since",
+                                         &mention->premium_since);
+    if (st != DC_OK) return st;
+    st = dc_json_mut_set_bool(doc, member, "deaf", mention->deaf);
+    if (st != DC_OK) return st;
+    st = dc_json_mut_set_bool(doc, member, "mute", mention->mute);
+    if (st != DC_OK) return st;
+    if (mention->pending.is_set) {
+        st = dc_json_mut_set_bool(doc, member, "pending", mention->pending.value);
+        if (st != DC_OK) return st;
+    }
+    st = dc_json_mut_add_optional_permission(doc, member, "permissions",
+                                              &mention->permissions);
+    if (st != DC_OK) return st;
+    st = dc_json_mut_add_nullable_string(doc, member, "communication_disabled_until",
+                                         &mention->communication_disabled_until);
+    if (st != DC_OK) return st;
+    return dc_json_mut_set_int64(doc, member, "flags", (int64_t)mention->flags);
+}
+
+static dc_status_t dc_json_model_message_to_mut_internal(
+    dc_json_mut_doc_t* doc, yyjson_mut_val* obj, const dc_message_t* message,
+    const dc_message_t** ancestors, size_t depth) {
     if (!doc || !doc->doc || !obj || !message) return DC_ERROR_NULL_POINTER;
     if (!yyjson_mut_is_obj(obj)) return DC_ERROR_INVALID_PARAM;
+    if (!ancestors || depth >= DC_JSON_MESSAGE_MAX_REFERENCE_DEPTH) {
+        return DC_ERROR_INVALID_PARAM;
+    }
+    for (size_t i = 0; i < depth; i++) {
+        if (ancestors[i] == message) return DC_ERROR_INVALID_PARAM;
+    }
+    ancestors[depth] = message;
 
     dc_status_t st = dc_json_mut_set_snowflake(doc, obj, "id", message->id);
     if (st != DC_OK) return st;
@@ -2119,7 +2345,7 @@ dc_status_t dc_json_model_message_to_mut(dc_json_mut_doc_t* doc, yyjson_mut_val*
     st = dc_json_mut_set_int64(doc, obj, "type", (int64_t)message->type);
     if (st != DC_OK) return st;
     if (message->flags != 0) {
-        st = dc_json_mut_set_int64(doc, obj, "flags", (int64_t)message->flags);
+        st = dc_json_mut_set_uint64(doc, obj, "flags", message->flags);
         if (st != DC_OK) return st;
     }
 
@@ -2153,6 +2379,40 @@ dc_status_t dc_json_model_message_to_mut(dc_json_mut_doc_t* doc, yyjson_mut_val*
         }
     }
 
+    yyjson_mut_val* attachments = yyjson_mut_obj_add_arr(doc->doc, obj, "attachments");
+    if (!attachments) return DC_ERROR_OUT_OF_MEMORY;
+    for (size_t i = 0; i < dc_vec_length(&message->attachments); i++) {
+        const dc_attachment_t* attachment = dc_vec_at(&message->attachments, i);
+        yyjson_mut_val* value = yyjson_mut_arr_add_obj(doc->doc, attachments);
+        if (!attachment || !value) {
+            return attachment ? DC_ERROR_OUT_OF_MEMORY : DC_ERROR_INVALID_PARAM;
+        }
+        st = dc_json_model_attachment_to_mut(doc, value, attachment);
+        if (st != DC_OK) return st;
+    }
+
+    yyjson_mut_val* embeds = yyjson_mut_obj_add_arr(doc->doc, obj, "embeds");
+    if (!embeds) return DC_ERROR_OUT_OF_MEMORY;
+    for (size_t i = 0; i < dc_vec_length(&message->embeds); i++) {
+        const dc_embed_t* embed = dc_vec_at(&message->embeds, i);
+        yyjson_mut_val* value = yyjson_mut_arr_add_obj(doc->doc, embeds);
+        if (!embed || !value) return embed ? DC_ERROR_OUT_OF_MEMORY : DC_ERROR_INVALID_PARAM;
+        st = dc_json_model_embed_to_mut(doc, value, embed);
+        if (st != DC_OK) return st;
+    }
+
+    yyjson_mut_val* mentions = yyjson_mut_obj_add_arr(doc->doc, obj, "mentions");
+    if (!mentions) return DC_ERROR_OUT_OF_MEMORY;
+    for (size_t i = 0; i < dc_vec_length(&message->mentions); i++) {
+        const dc_guild_member_t* mention = dc_vec_at(&message->mentions, i);
+        yyjson_mut_val* value = yyjson_mut_arr_add_obj(doc->doc, mentions);
+        if (!mention || !value) {
+            return mention ? DC_ERROR_OUT_OF_MEMORY : DC_ERROR_INVALID_PARAM;
+        }
+        st = dc_json_model_mention_to_mut(doc, value, mention);
+        if (st != DC_OK) return st;
+    }
+
     yyjson_mut_val* author_obj = yyjson_mut_obj_add_obj(doc->doc, obj, "author");
     if (!author_obj) return DC_ERROR_OUT_OF_MEMORY;
     st = dc_json_model_user_to_mut(doc, author_obj, &message->author);
@@ -2169,6 +2429,17 @@ dc_status_t dc_json_model_message_to_mut(dc_json_mut_doc_t* doc, yyjson_mut_val*
         st = dc_json_mut_add_optional_snowflake(doc, ref_obj, "channel_id", &message->message_reference.channel_id);
         if (st != DC_OK) return st;
         st = dc_json_mut_add_optional_snowflake(doc, ref_obj, "guild_id", &message->message_reference.guild_id);
+        if (st != DC_OK) return st;
+        st = dc_json_mut_set_bool(doc, ref_obj, "fail_if_not_exists",
+                                  message->message_reference.fail_if_not_exists);
+        if (st != DC_OK) return st;
+    }
+    if (message->referenced_message) {
+        yyjson_mut_val* referenced =
+            yyjson_mut_obj_add_obj(doc->doc, obj, "referenced_message");
+        if (!referenced) return DC_ERROR_OUT_OF_MEMORY;
+        st = dc_json_model_message_to_mut_internal(
+            doc, referenced, message->referenced_message, ancestors, depth + (size_t)1);
         if (st != DC_OK) return st;
     }
     st = dc_json_mut_add_raw_json_if_set(doc, obj, "message_snapshots",
@@ -2318,6 +2589,12 @@ dc_status_t dc_json_model_message_to_mut(dc_json_mut_doc_t* doc, yyjson_mut_val*
     return DC_OK;
 }
 
+dc_status_t dc_json_model_message_to_mut(dc_json_mut_doc_t* doc, yyjson_mut_val* obj,
+                                          const dc_message_t* message) {
+    const dc_message_t* ancestors[DC_JSON_MESSAGE_MAX_REFERENCE_DEPTH] = { NULL };
+    return dc_json_model_message_to_mut_internal(doc, obj, message, ancestors, (size_t)0);
+}
+
 dc_status_t dc_json_model_voice_state_from_val(yyjson_val* val, dc_voice_state_t* vs) {
     if (!val || !vs) return DC_ERROR_NULL_POINTER;
     if (!yyjson_is_obj(val)) return DC_ERROR_INVALID_FORMAT;
@@ -2325,10 +2602,10 @@ dc_status_t dc_json_model_voice_state_from_val(yyjson_val* val, dc_voice_state_t
     dc_status_t st = dc_json_get_snowflake_optional_field(val, "guild_id", &vs->guild_id);
     if (st != DC_OK) return st;
 
-    st = dc_json_get_snowflake(val, "channel_id", &vs->channel_id);
+    st = dc_json_get_required_snowflake(val, "channel_id", &vs->channel_id);
     if (st != DC_OK) return st;
 
-    st = dc_json_get_snowflake(val, "user_id", &vs->user_id);
+    st = dc_json_get_required_snowflake(val, "user_id", &vs->user_id);
     if (st != DC_OK) return st;
 
     const char* session_id = "";
@@ -2365,8 +2642,10 @@ dc_status_t dc_json_model_presence_from_val(yyjson_val* val, dc_presence_t* pres
 
     /* The user field is a partial user object with only id */
     yyjson_val* user_val = yyjson_obj_get(val, "user");
-    if (user_val && yyjson_is_obj(user_val)) {
-        dc_status_t st = dc_json_get_snowflake(user_val, "id", &presence->user_id);
+    if (user_val && !yyjson_is_null(user_val)) {
+        if (!yyjson_is_obj(user_val)) return DC_ERROR_INVALID_FORMAT;
+        dc_status_t st = dc_json_get_required_snowflake(user_val, "id",
+                                                        &presence->user_id);
         if (st != DC_OK) return st;
     }
 
@@ -2400,7 +2679,7 @@ dc_status_t dc_json_model_attachment_from_val(yyjson_val* val, dc_attachment_t* 
     if (!val || !attachment) return DC_ERROR_NULL_POINTER;
     if (!yyjson_is_obj(val)) return DC_ERROR_INVALID_FORMAT;
 
-    dc_status_t st = dc_json_get_snowflake(val, "id", &attachment->id);
+    dc_status_t st = dc_json_get_required_snowflake(val, "id", &attachment->id);
     if (st != DC_OK) return st;
 
     const char* filename = "";
@@ -2415,9 +2694,12 @@ dc_status_t dc_json_model_attachment_from_val(yyjson_val* val, dc_attachment_t* 
     st = dc_json_get_nullable_string_field(val, "content_type", &attachment->content_type, 1);
     if (st != DC_OK) return st;
 
-    int64_t size = 0;
-    st = dc_json_get_int64(val, "size", &size);
+    uint64_t size = 0;
+    st = dc_json_get_uint64(val, "size", &size);
     if (st != DC_OK) return st;
+#if SIZE_MAX < UINT64_MAX
+    if (size > (uint64_t)SIZE_MAX) return DC_ERROR_INVALID_FORMAT;
+#endif
     attachment->size = (size_t)size;
 
     const char* url = "";
@@ -2497,11 +2779,10 @@ static dc_status_t dc_json_model_embed_image_from_val(yyjson_val* val, dc_embed_
     st = dc_json_get_nullable_string_field(val, "proxy_url", &img->proxy_url, 1);
     if (st != DC_OK) return st;
     
-    int64_t h=0, w=0;
-    dc_json_get_int64_opt(val, "height", &h, 0LL);
-    dc_json_get_int64_opt(val, "width", &w, 0LL);
-    img->height = (int)h;
-    img->width = (int)w;
+    st = dc_json_get_nonnegative_int_opt(val, "height", &img->height);
+    if (st != DC_OK) return st;
+    st = dc_json_get_nonnegative_int_opt(val, "width", &img->width);
+    if (st != DC_OK) return st;
     return DC_OK;
 }
 
@@ -2516,11 +2797,10 @@ static dc_status_t dc_json_model_embed_thumbnail_from_val(yyjson_val* val, dc_em
     st = dc_json_get_nullable_string_field(val, "proxy_url", &thumb->proxy_url, 1);
     if (st != DC_OK) return st;
 
-    int64_t h=0, w=0;
-    dc_json_get_int64_opt(val, "height", &h, 0LL);
-    dc_json_get_int64_opt(val, "width", &w, 0LL);
-    thumb->height = (int)h;
-    thumb->width = (int)w;
+    st = dc_json_get_nonnegative_int_opt(val, "height", &thumb->height);
+    if (st != DC_OK) return st;
+    st = dc_json_get_nonnegative_int_opt(val, "width", &thumb->width);
+    if (st != DC_OK) return st;
     return DC_OK;
 }
 
@@ -2531,11 +2811,10 @@ static dc_status_t dc_json_model_embed_video_from_val(yyjson_val* val, dc_embed_
     st = dc_json_get_nullable_string_field(val, "proxy_url", &video->proxy_url, 1);
     if (st != DC_OK) return st;
     
-    int64_t h=0, w=0;
-    dc_json_get_int64_opt(val, "height", &h, 0LL);
-    dc_json_get_int64_opt(val, "width", &w, 0LL);
-    video->height = (int)h;
-    video->width = (int)w;
+    st = dc_json_get_nonnegative_int_opt(val, "height", &video->height);
+    if (st != DC_OK) return st;
+    st = dc_json_get_nonnegative_int_opt(val, "width", &video->width);
+    if (st != DC_OK) return st;
     return DC_OK;
 }
 
@@ -2598,11 +2877,13 @@ dc_status_t dc_json_model_embed_from_val(yyjson_val* val, dc_embed_t* embed) {
     if (st != DC_OK) return st;
     st = dc_json_get_nullable_string_field(val, "timestamp", &embed->timestamp, 1);
     if (st != DC_OK) return st;
+    if (!embed->timestamp.is_null) {
+        st = dc_json_parse_iso8601_if_set(dc_string_cstr(&embed->timestamp.value));
+        if (st != DC_OK) return st;
+    }
     
-    int64_t color = 0;
-    st = dc_json_get_int64_opt(val, "color", &color, 0LL);
+    st = dc_json_get_nonnegative_int_opt(val, "color", &embed->color);
     if (st != DC_OK) return st;
-    embed->color = (int)color;
 
     yyjson_val* footer = yyjson_obj_get(val, "footer");
     if (footer && !yyjson_is_null(footer)) {
@@ -2691,7 +2972,8 @@ dc_status_t dc_json_model_mention_from_val(yyjson_val* val, dc_guild_member_t* m
 
     /* 2. Check for "member" field */
     yyjson_val* partial = yyjson_obj_get(val, "member");
-    if (partial && yyjson_is_obj(partial)) {
+    if (partial && !yyjson_is_null(partial)) {
+        if (!yyjson_is_obj(partial)) return DC_ERROR_INVALID_FORMAT;
         /* Parse "member" fields into member */
         /* But dc_json_model_guild_member_from_val expects a full member object with potential user inside. 
            We have partial member fields inside "member" object, but need to populate `member`.

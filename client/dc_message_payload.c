@@ -209,6 +209,7 @@ dc_status_t dc_message_payload_add_upload(dc_message_payload_t* payload,
         }
     }
     memset(&upload, 0, sizeof(upload));
+    upload.id = id;
     st = dc_string_init(&upload.filename);
     if (st == DC_OK) st = dc_optional_string_init(&upload.description);
     if (st == DC_OK) st = dc_string_set_cstr(&upload.filename, filename);

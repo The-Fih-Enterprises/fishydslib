@@ -17,11 +17,13 @@ headers remain the source of truth when upgrading.
 
 ## Conventions
 
-- The lifecycle, utility, model, HTTP, gateway, and primary client APIs are
-  catalogued below. `client/dc_client.h` also contains newer thin REST route
-  wrappers (including moderation, invite, thread, sticker, scheduled-event,
-  soundboard, and application-command routes) that are not yet individually
-  catalogued in this guide.
+- The lifecycle, utility, model, HTTP, gateway, and client APIs are catalogued
+  below. Thin JSON-oriented REST wrappers are grouped by endpoint in
+  [Extended REST Coverage](#extended-rest-coverage-v10); consult
+  `client/dc_client.h` for their full parameter contracts.
+- Run `python3 scripts/audit_api_reference.py` from the repository root to
+  detect public `dc_*` functions that are missing from this reference or whose
+  explicitly documented signatures/return types differ from the headers.
 - Unless explicitly noted, APIs return `dc_status_t`.
 - `DC_OK` means success.
 - "Overwrites output" means caller should free existing data in that output object before reuse.
@@ -725,12 +727,12 @@ Use this router setup with client config like:
 | `dc_string_init_from_cstr(dc_string_t* str, const char* cstr)` | `str`: String to initialize, `cstr`: Null-terminated string to copy | `dc_status_t`: `DC_OK` on success, error code on failure | Initialize from null-terminated string |
 | `dc_string_init_from_buffer(dc_string_t* str, const char* data, size_t length)` | `str`: String to initialize, `data`: Raw data to copy, `length`: Length of data | `dc_status_t`: `DC_OK` on success, error code on failure | Initialize from raw buffer |
 | `dc_string_free(dc_string_t* str)` | `str`: String to free | `void` | Free string storage |
-| `dc_string_clear(dc_string_t* str)` | `str`: String to clear | `void` | Clear content, keep capacity |
+| `dc_string_clear(dc_string_t* str)` | `str`: String to clear | `dc_status_t`: `DC_OK` on success, error code on failure | Clear content, keep capacity |
 | `dc_string_reserve(dc_string_t* str, size_t capacity)` | `str`: String to reserve capacity for, `capacity`: Minimum capacity to reserve | `dc_status_t`: `DC_OK` on success, error code on failure | Reserve minimum capacity |
 | `dc_string_shrink_to_fit(dc_string_t* str)` | `str`: String to shrink | `dc_status_t`: `DC_OK` on success, error code on failure | Shrink capacity to length + terminator |
 | `dc_string_append_cstr(dc_string_t* str, const char* cstr)` | `str`: String to append to, `cstr`: C string to append | `dc_status_t`: `DC_OK` on success, error code on failure | Append C string |
 | `dc_string_append_buffer(dc_string_t* str, const char* data, size_t length)` | `str`: String to append to, `data`: Raw data to append, `length`: Length of data | `dc_status_t`: `DC_OK` on success, error code on failure | Append raw bytes |
-| `dc_string_append_char(dc_string_t* str, char c)` | `str`: String to append to, `c`: Character to append | `dc_status_t`: `DC_OK` on success, error code on failure | Append one character |
+| `dc_string_append_char(dc_string_t* str, int c)` | `str`: String to append to, `c`: Character value to append | `dc_status_t`: `DC_OK` on success, error code on failure | Append one character after conversion to `char` |
 | `dc_string_append_string(dc_string_t* str, const dc_string_t* other)` | `str`: String to append to, `other`: Dynamic string to append | `dc_status_t`: `DC_OK` on success, error code on failure | Append another dynamic string |
 | `dc_string_append_printf(dc_string_t* str, const char* format, ...)` | `str`: String to append to, `format`: Format string, `...`: Arguments | `dc_status_t`: `DC_OK` on success, error code on failure | Append formatted text |
 | `dc_string_append_vprintf(dc_string_t* str, const char* format, va_list args)` | `str`: String to append to, `format`: Format string, `args`: Arguments list | `dc_status_t`: `DC_OK` on success, error code on failure | `va_list` append variant |
@@ -752,7 +754,7 @@ Use this router setup with client config like:
 | `dc_vec_init(dc_vec_t* vec, size_t element_size)` | `vec`: Vector to initialize, `element_size`: Size of each element in bytes | `dc_status_t`: `DC_OK` on success, error code on failure | Initialize empty vector |
 | `dc_vec_init_with_capacity(dc_vec_t* vec, size_t element_size, size_t capacity)` | `vec`: Vector to initialize, `element_size`: Size of each element in bytes, `capacity`: Initial capacity to reserve | `dc_status_t`: `DC_OK` on success, error code on failure | Initialize with reserved capacity |
 | `dc_vec_free(dc_vec_t* vec)` | `vec`: Vector to free | `void` | Free vector storage |
-| `dc_vec_clear(dc_vec_t* vec)` | `vec`: Vector to clear | `void` | Clear content |
+| `dc_vec_clear(dc_vec_t* vec)` | `vec`: Vector to clear | `dc_status_t`: `DC_OK` on success, error code on failure | Clear content without releasing capacity |
 | `dc_vec_reserve(dc_vec_t* vec, size_t capacity)` | `vec`: Vector to reserve capacity for, `capacity`: Minimum capacity to reserve | `dc_status_t`: `DC_OK` on success, error code on failure | Reserve capacity |
 | `dc_vec_shrink_to_fit(dc_vec_t* vec)` | `vec`: Vector to shrink | `dc_status_t`: `DC_OK` on success, error code on failure | Shrink to current length |
 | `dc_vec_push(dc_vec_t* vec, const void* element)` | `vec`: Vector to push to, `element`: Element to push | `dc_status_t`: `DC_OK` on success, error code on failure | Push to end |
@@ -764,10 +766,10 @@ Use this router setup with client config like:
 | `dc_vec_remove_unordered(dc_vec_t* vec, size_t index, void* element)` | `vec`: Vector to remove from, `index`: Index to remove from, `element`: Output location for removed element | `dc_status_t`: `DC_OK` on success, error code on failure | O(1) remove without preserving order (`swap_remove`) |
 | `dc_vec_get(const dc_vec_t* vec, size_t index, void* element)` | `vec`: Vector to read from, `index`: Index to read from, `element`: Output location for element | `dc_status_t`: `DC_OK` on success, error code on failure | Bounds-checked read copy |
 | `dc_vec_set(dc_vec_t* vec, size_t index, const void* element)` | `vec`: Vector to write to, `index`: Index to write to, `element`: Element to write | `dc_status_t`: `DC_OK` on success, error code on failure | Bounds-checked write |
-| `dc_vec_at(const dc_vec_t* vec, size_t index)` | `vec`: Vector to access, `index`: Index to access | `void*`: Pointer to element at index | Pointer to element |
-| `dc_vec_front(const dc_vec_t* vec)` | `vec`: Vector to access | `void*`: Pointer to first element | Pointer to first element |
-| `dc_vec_back(const dc_vec_t* vec)` | `vec`: Vector to access | `void*`: Pointer to last element | Pointer to last element |
-| `dc_vec_data(const dc_vec_t* vec)` | `vec`: Vector to access | `void*`: Raw data pointer | Raw data pointer |
+| `dc_vec_at(const dc_vec_t* vec, size_t index)` | `vec`: Vector to access, `index`: Index to access | `void*`: Element pointer, or NULL when invalid/out of bounds | Bounds-checked pointer to an element |
+| `dc_vec_front(const dc_vec_t* vec)` | `vec`: Vector to access | `void*`: First-element pointer, or NULL when empty/invalid | Pointer to the first element |
+| `dc_vec_back(const dc_vec_t* vec)` | `vec`: Vector to access | `void*`: Last-element pointer, or NULL when empty/invalid | Pointer to the last element |
+| `dc_vec_data(const dc_vec_t* vec)` | `vec`: Vector to access | `void*`: Raw data pointer, or NULL when empty/invalid | Access contiguous element storage |
 | `dc_vec_length(const dc_vec_t* vec)` | `vec`: Vector to query | `size_t`: Number of elements | Element count |
 | `dc_vec_capacity(const dc_vec_t* vec)` | `vec`: Vector to query | `size_t`: Allocated capacity | Capacity |
 | `dc_vec_is_empty(const dc_vec_t* vec)` | `vec`: Vector to check | `int`: 1 if empty, 0 otherwise | Empty check |
@@ -789,14 +791,15 @@ Use this router setup with client config like:
 
 | Function | Parameters | Return Value | Description |
 |----------|------------|--------------|-------------|
-| `dc_optional_string_init(dc_optional_string_t* opt)` | `opt`: Optional string wrapper to initialize | `void` | Initialize optional string wrapper |
+| `dc_optional_string_init(dc_optional_string_t* opt)` | `opt`: Optional string wrapper to initialize | `dc_status_t`: `DC_OK` on success, error code on failure | Initialize optional string wrapper as not set |
 | `dc_optional_string_free(dc_optional_string_t* opt)` | `opt`: Optional string wrapper to free | `void` | Free optional string wrapper |
-| `dc_nullable_string_init(dc_nullable_string_t* opt)` | `opt`: Nullable string wrapper to initialize | `void` | Initialize nullable string wrapper |
+| `dc_nullable_string_init(dc_nullable_string_t* opt)` | `opt`: Nullable string wrapper to initialize | `dc_status_t`: `DC_OK` on success, error code on failure | Initialize nullable string wrapper as null |
 | `dc_nullable_string_free(dc_nullable_string_t* opt)` | `opt`: Nullable string wrapper to free | `void` | Free nullable string wrapper |
 | `dc_optional_snowflake_clear(dc_optional_snowflake_t* opt)` | `opt`: Optional snowflake wrapper to clear | `void` | Clear optional snowflake |
 | `dc_nullable_snowflake_set_null(dc_nullable_snowflake_t* opt)` | `opt`: Nullable snowflake wrapper to set to null | `void` | Set nullable snowflake to null |
 | `dc_optional_i32_clear(dc_optional_i32_t* opt)` | `opt`: Optional 32-bit integer wrapper to clear | `void` | Clear optional 32-bit int |
 | `dc_optional_bool_clear(dc_optional_bool_t* opt)` | `opt`: Optional boolean wrapper to clear | `void` | Clear optional bool/int |
+| `dc_nullable_bool_set_null(dc_nullable_bool_t* opt)` | `opt`: Nullable boolean wrapper to set to null | `void` | Mark the value null and reset its stored integer to zero; NULL-safe |
 
 ### Snowflakes and Time (`core/dc_snowflake.h`, `core/dc_time.h`)
 
@@ -805,7 +808,7 @@ Use this router setup with client config like:
 | `dc_snowflake_from_string(const char* str, dc_snowflake_t* snowflake)` | `str`: Decimal string to parse, `snowflake`: Output snowflake | `dc_status_t`: `DC_OK` on success, error code on failure | Parse snowflake decimal string |
 | `dc_snowflake_to_string(dc_snowflake_t snowflake, dc_string_t* str)` | `snowflake`: Snowflake to convert, `str`: Output dynamic string | `dc_status_t`: `DC_OK` on success, error code on failure | Write snowflake into dynamic string |
 | `dc_snowflake_to_cstr(dc_snowflake_t snowflake, char* buffer, size_t buffer_size)` | `snowflake`: Snowflake to convert, `buffer`: Output buffer, `buffer_size`: Size of output buffer | `dc_status_t`: `DC_OK` on success, error code on failure | Write snowflake into fixed buffer |
-| `dc_snowflake_timestamp(dc_snowflake_t snowflake, uint64_t* timestamp)` | `snowflake`: Snowflake to extract from, `timestamp`: Output timestamp in milliseconds | `dc_status_t`: `DC_OK` on success, error code on failure | Extract Discord-epoch timestamp ms |
+| `dc_snowflake_timestamp(dc_snowflake_t snowflake, uint64_t* timestamp)` | `snowflake`: Snowflake to extract from, `timestamp`: Output Unix timestamp in milliseconds | `dc_status_t`: `DC_OK` on success, error code on failure | Extract the absolute Unix timestamp (raw upper 42 bits plus `DC_DISCORD_EPOCH`) |
 | `dc_snowflake_unix_timestamp(dc_snowflake_t snowflake, time_t* unix_timestamp)` | `snowflake`: Snowflake to extract from, `unix_timestamp`: Output Unix timestamp in seconds | `dc_status_t`: `DC_OK` on success, error code on failure | Extract Unix timestamp seconds |
 | `dc_snowflake_unix_timestamp_ms(dc_snowflake_t snowflake, uint64_t* unix_timestamp_ms)` | `snowflake`: Snowflake to extract from, `unix_timestamp_ms`: Output Unix timestamp in milliseconds | `dc_status_t`: `DC_OK` on success, error code on failure | Extract Unix timestamp ms |
 | `dc_snowflake_worker_id(dc_snowflake_t snowflake, uint8_t* worker_id)` | `snowflake`: Snowflake to extract from, `worker_id`: Output worker ID | `dc_status_t`: `DC_OK` on success, error code on failure | Extract worker bits |
@@ -828,10 +831,10 @@ Use this router setup with client config like:
 | `dc_iso8601_from_unix_ms(uint64_t unix_timestamp_ms, dc_iso8601_t* timestamp)` | `unix_timestamp_ms`: Unix timestamp in milliseconds, `timestamp`: Output ISO8601 struct | `dc_status_t`: `DC_OK` on success, error code on failure | Convert Unix ms to ISO8601 struct |
 | `dc_iso8601_now_utc(dc_iso8601_t* timestamp)` | `timestamp`: Output timestamp struct | `dc_status_t`: `DC_OK` on success, error code on failure | Current UTC time |
 | `dc_iso8601_now_local(dc_iso8601_t* timestamp)` | `timestamp`: Output timestamp struct | `dc_status_t`: `DC_OK` on success, error code on failure | Current local time |
-| `dc_iso8601_validate(const dc_iso8601_t* timestamp)` | `timestamp`: Timestamp to validate | `int`: 1 if valid, 0 otherwise | Validate struct fields |
+| `dc_iso8601_validate(const dc_iso8601_t* timestamp)` | `timestamp`: Timestamp to validate | `dc_status_t`: `DC_OK` when valid, validation error otherwise | Validate struct fields and supported UTC offset/range |
 | `dc_iso8601_compare(const dc_iso8601_t* a, const dc_iso8601_t* b)` | `a`: First timestamp, `b`: Second timestamp | `int`: Comparison result (-1, 0, 1) | Compare instants |
-| `dc_iso8601_add_seconds(dc_iso8601_t* timestamp, int64_t seconds)` | `timestamp`: Timestamp to modify, `seconds`: Seconds to add (negative to subtract) | `dc_status_t`: `DC_OK` on success, error code on failure | Add/subtract seconds |
-| `dc_iso8601_add_milliseconds(dc_iso8601_t* timestamp, int64_t milliseconds)` | `timestamp`: Timestamp to modify, `milliseconds`: Milliseconds to add (negative to subtract) | `dc_status_t`: `DC_OK` on success, error code on failure | Add/subtract milliseconds |
+| `dc_iso8601_add_seconds(dc_iso8601_t* timestamp, int64_t seconds)` | `timestamp`: Timestamp to modify, `seconds`: Seconds to add (negative to subtract) | `dc_status_t`: `DC_OK` on success; `DC_ERROR_INVALID_PARAM` outside Unix epoch through year 9999 | Add/subtract seconds with checked arithmetic |
+| `dc_iso8601_add_milliseconds(dc_iso8601_t* timestamp, int64_t milliseconds)` | `timestamp`: Timestamp to modify, `milliseconds`: Milliseconds to add (negative to subtract) | `dc_status_t`: `DC_OK` on success; `DC_ERROR_INVALID_PARAM` outside Unix epoch through year 9999 | Add/subtract milliseconds with checked arithmetic |
 | `dc_iso8601_diff_seconds(const dc_iso8601_t* a, const dc_iso8601_t* b, int64_t* diff_seconds)` | `a`: First timestamp, `b`: Second timestamp, `diff_seconds`: Output difference in seconds | `dc_status_t`: `DC_OK` on success, error code on failure | Diff in seconds (`a - b`) |
 | `dc_iso8601_diff_milliseconds(const dc_iso8601_t* a, const dc_iso8601_t* b, int64_t* diff_ms)` | `a`: First timestamp, `b`: Second timestamp, `diff_ms`: Output difference in milliseconds | `dc_status_t`: `DC_OK` on success, error code on failure | Diff in ms (`a - b`) |
 
@@ -855,23 +858,23 @@ Use this router setup with client config like:
 
 | Function | Parameters | Return Value | Description |
 |----------|------------|--------------|-------------|
-| `dc_format_timestamp_style_is_valid(char style)` | `style`: Timestamp style character to validate | `int`: 1 if valid, 0 otherwise | Validate Discord timestamp style char |
+| `dc_format_timestamp_style_is_valid(int style)` | `style`: Timestamp style character, or `0` for the default | `int`: 1 if valid, 0 otherwise | Validate Discord timestamp style char |
 | `dc_format_mention_user(dc_snowflake_t user_id, dc_string_t* out)` | `user_id`: User ID to mention, `out`: Output string | `dc_status_t`: `DC_OK` on success, error code on failure | Format `<@id>` |
 | `dc_format_mention_user_nick(dc_snowflake_t user_id, dc_string_t* out)` | `user_id`: User ID to mention, `out`: Output string | `dc_status_t`: `DC_OK` on success, error code on failure | Format `<@!id>` |
 | `dc_format_mention_channel(dc_snowflake_t channel_id, dc_string_t* out)` | `channel_id`: Channel ID to mention, `out`: Output string | `dc_status_t`: `DC_OK` on success, error code on failure | Format `<#id>` |
 | `dc_format_mention_role(dc_snowflake_t role_id, dc_string_t* out)` | `role_id`: Role ID to mention, `out`: Output string | `dc_status_t`: `DC_OK` on success, error code on failure | Format `<@&id>` |
 | `dc_format_slash_command_mention(const char* name, dc_snowflake_t command_id, dc_string_t* out)` | `name`: Command name, `command_id`: Command ID, `out`: Output string | `dc_status_t`: `DC_OK` on success, error code on failure | Format `</name:id>` |
 | `dc_format_mention_emoji(const char* name, dc_snowflake_t emoji_id, int animated, dc_string_t* out)` | `name`: Emoji name, `emoji_id`: Emoji ID, `animated`: 1 if animated, 0 otherwise, `out`: Output string | `dc_status_t`: `DC_OK` on success, error code on failure | Format custom emoji mention |
-| `dc_format_timestamp(int64_t unix_seconds, char style, dc_string_t* out)` | `unix_seconds`: Unix timestamp in seconds, `style`: Timestamp style character, `out`: Output string | `dc_status_t`: `DC_OK` on success, error code on failure | Format timestamp mention from seconds |
-| `dc_format_timestamp_ms(int64_t unix_ms, char style, dc_string_t* out)` | `unix_ms`: Unix timestamp in milliseconds, `style`: Timestamp style character, `out`: Output string | `dc_status_t`: `DC_OK` on success, error code on failure | Format timestamp mention from ms |
+| `dc_format_timestamp(int64_t unix_seconds, int style, dc_string_t* out)` | `unix_seconds`: Unix timestamp in seconds, `style`: Timestamp style character, `out`: Output string | `dc_status_t`: `DC_OK` on success, error code on failure | Format timestamp mention from seconds |
+| `dc_format_timestamp_ms(int64_t unix_ms, int style, dc_string_t* out)` | `unix_ms`: Unix timestamp in milliseconds, `style`: Timestamp style character, `out`: Output string | `dc_status_t`: `DC_OK` on success, error code on failure | Format timestamp mention from ms |
 | `dc_format_escape_content(const char* input, dc_string_t* out)` | `input`: Input content to escape, `out`: Output string | `dc_status_t`: `DC_OK` on success, error code on failure | Escape markdown/mention-sensitive content |
 
 | Function | Parameters | Return Value | Description |
 |----------|------------|--------------|-------------|
 | `dc_allowed_mentions_init(dc_allowed_mentions_t* mentions)` | `mentions`: Allowed mentions builder to initialize | `dc_status_t`: `DC_OK` on success, error code on failure | Initialize allowed-mentions builder |
 | `dc_allowed_mentions_free(dc_allowed_mentions_t* mentions)` | `mentions`: Allowed mentions builder to free | `void` | Free allowed-mentions vectors |
-| `dc_allowed_mentions_set_parse(dc_allowed_mentions_t* mentions, int users, int roles, int everyone)` | `mentions`: Allowed mentions builder, `users`: 1 to parse user mentions, 0 to skip, `roles`: 1 to parse role mentions, 0 to skip, `everyone`: 1 to parse @everyone/@here, 0 to skip | `dc_status_t`: `DC_OK` on success, error code on failure | Configure parse categories |
-| `dc_allowed_mentions_set_replied_user(dc_allowed_mentions_t* mentions, int replied_user)` | `mentions`: Allowed mentions builder, `replied_user`: 1 to mention replied user, 0 to suppress | `dc_status_t`: `DC_OK` on success, error code on failure | Configure reply ping behavior |
+| `dc_allowed_mentions_set_parse(dc_allowed_mentions_t* mentions, int users, int roles, int everyone)` | `mentions`: Allowed mentions builder, `users`: 1 to parse user mentions, 0 to skip, `roles`: 1 to parse role mentions, 0 to skip, `everyone`: 1 to parse @everyone/@here, 0 to skip | `void` | Configure parse categories; does nothing when `mentions` is NULL |
+| `dc_allowed_mentions_set_replied_user(dc_allowed_mentions_t* mentions, int replied_user)` | `mentions`: Allowed mentions builder, `replied_user`: 1 to mention replied user, 0 to suppress | `void` | Configure reply ping behavior; does nothing when `mentions` is NULL |
 | `dc_allowed_mentions_add_user(dc_allowed_mentions_t* mentions, dc_snowflake_t user_id)` | `mentions`: Allowed mentions builder, `user_id`: User ID to allow mentioning | `dc_status_t`: `DC_OK` on success, error code on failure | Allow specific user mention |
 | `dc_allowed_mentions_add_role(dc_allowed_mentions_t* mentions, dc_snowflake_t role_id)` | `mentions`: Allowed mentions builder, `role_id`: Role ID to allow mentioning | `dc_status_t`: `DC_OK` on success, error code on failure | Allow specific role mention |
 
@@ -920,10 +923,10 @@ Use this router setup with client config like:
 | `dc_http_error_init(dc_http_error_t* err)` | `err`: HTTP error container to initialize | `dc_status_t`: `DC_OK` on success, error code on failure | Init parsed HTTP error container |
 | `dc_http_error_free(dc_http_error_t* err)` | `err`: HTTP error container to free | `void` | Free parsed HTTP error container |
 | `dc_http_error_parse(const char* body, size_t body_len, dc_http_error_t* err)` | `body`: Error response JSON body, `body_len`: Length of body, `err`: Output error container | `dc_status_t`: `DC_OK` on success, error code on failure | Parse Discord error response JSON |
-| `dc_http_validate_json_body(const char* body, size_t body_len)` | `body`: JSON body to validate, `body_len`: Length of body | `int`: 1 if valid JSON, 0 otherwise | Validate JSON payload body |
+| `dc_http_validate_json_body(const char* body, size_t body_len)` | `body`: JSON body to validate, `body_len`: Length in bytes (`0` uses `strlen`) | `dc_status_t`: `DC_OK` when valid, parse/parameter/allocation error otherwise | Validate a strict JSON payload buffer |
 | `dc_http_rate_limit_init(dc_http_rate_limit_t* rl)` | `rl`: Rate-limit header struct to initialize | `dc_status_t`: `DC_OK` on success, error code on failure | Init rate-limit header struct |
 | `dc_http_rate_limit_free(dc_http_rate_limit_t* rl)` | `rl`: Rate-limit header struct to free | `void` | Free rate-limit header struct |
-| `dc_http_rate_limit_parse(dc_status_t (*get_header)(void* userdata, const char* name, const char** value), void* userdata, dc_http_rate_limit_t* rl)` | `get_header`: Callback to retrieve header values, `userdata`: User data for callback, `rl`: Output rate-limit struct | `dc_status_t`: `DC_OK` on success, error code on failure | Parse rate-limit metadata from header accessor callback |
+| `dc_http_rate_limit_parse(dc_status_t (*get_header)(const void* userdata, const char* name, const char** value), const void* userdata, dc_http_rate_limit_t* rl)` | `get_header`: Callback to retrieve header values, `userdata`: Immutable user data for callback, `rl`: Output rate-limit struct | `dc_status_t`: `DC_OK` on success, error code on failure | Parse rate-limit metadata from header accessor callback |
 | `dc_http_rate_limit_response_init(dc_http_rate_limit_response_t* rl)` | `rl`: 429 response body struct to initialize | `dc_status_t`: `DC_OK` on success, error code on failure | Init parsed 429 response body struct |
 | `dc_http_rate_limit_response_free(dc_http_rate_limit_response_t* rl)` | `rl`: 429 response body struct to free | `void` | Free parsed 429 response body struct |
 | `dc_http_rate_limit_response_parse(const char* body, size_t body_len, dc_http_rate_limit_response_t* rl)` | `body`: 429 response JSON body, `body_len`: Length of body, `rl`: Output rate-limit response struct | `dc_status_t`: `DC_OK` on success, error code on failure | Parse 429 JSON response body |
@@ -1062,6 +1065,12 @@ Use this router setup with client config like:
 | `dc_json_mut_doc_create(dc_json_mut_doc_t* doc)` | Create mutable doc for building JSON |
 | `dc_json_mut_doc_free(dc_json_mut_doc_t* doc)` | Free mutable doc |
 | `dc_json_mut_doc_serialize(const dc_json_mut_doc_t* doc, dc_string_t* result)` | Serialize mutable doc into string |
+| `dc_json_write_value_to_string(const yyjson_val* val, uint32_t flags, dc_string_t* result)` | Serialize an immutable yyjson value with caller-selected yyjson write flags, using FishyDsLib allocation hooks |
+| `dc_json_write_mut_doc_to_string(const yyjson_mut_doc* doc, uint32_t flags, dc_string_t* result)` | Serialize a mutable yyjson document with caller-selected yyjson write flags, using FishyDsLib allocation hooks |
+
+The two direct yyjson writers return `DC_ERROR_NULL_POINTER` for a NULL input
+or output. Serialization/allocation failures are mapped to `dc_status_t`; on
+success, `result` receives a copy of the exact bytes emitted by yyjson.
 
 #### Required Field Getters
 
@@ -1242,12 +1251,13 @@ Use this router setup with client config like:
 
 | Function | Parameters | Return Value | Description |
 |----------|------------|--------------|-------------|
-| `dc_permissions_compute_base(dc_snowflake_t guild_id, dc_snowflake_t guild_owner_id, dc_snowflake_t member_user_id, const dc_role_list_t* roles, const dc_vec_t* member_role_ids, uint64_t* out_permissions)` | `guild_id`: Guild ID (also @everyone role ID), `guild_owner_id`: Guild owner user ID (0 if unknown), `member_user_id`: Member user ID, `roles`: Guild role list, `member_role_ids`: Member role IDs (`dc_snowflake_t` vec), `out_permissions`: Output permissions bitfield | `dc_status_t`: `DC_OK` on success, error code on failure | Compute guild-level base permissions for a member (roles only) |
-| `dc_permissions_compute_overwrites(uint64_t base_permissions, dc_snowflake_t guild_id, dc_snowflake_t member_user_id, const dc_vec_t* member_role_ids, const dc_vec_t* permission_overwrites, uint64_t* out_permissions)` | `base_permissions`: Base permission bitfield, `guild_id`: Guild ID, `member_user_id`: Member user ID, `member_role_ids`: Member role IDs (`dc_snowflake_t` vec), `permission_overwrites`: Overwrites (`dc_permission_overwrite_t` vec), `out_permissions`: Output permissions bitfield | `dc_status_t`: `DC_OK` on success, error code on failure | Apply channel permission overwrites to a base permission set |
-| `dc_permissions_compute_channel(dc_snowflake_t guild_id, dc_snowflake_t guild_owner_id, const dc_role_list_t* roles, const dc_guild_member_t* member, const dc_channel_t* channel, uint64_t* out_permissions)` | `guild_id`: Guild ID, `guild_owner_id`: Guild owner user ID (0 if unknown), `roles`: Guild role list, `member`: Guild member (must include `user.id`), `channel`: Channel (uses `permission_overwrites`), `out_permissions`: Output permissions bitfield | `dc_status_t`: `DC_OK` on success, error code on failure | Compute base + overwrites for a channel |
-| `dc_permissions_apply_implicit_text(uint64_t perms)` | `perms`: Permission bitfield | `uint64_t`: Filtered permission bitfield | Apply documented implicit permission rules for text-like channels |
-| `dc_permissions_apply_thread_rules(uint64_t perms, dc_channel_type_t channel_type)` | `perms`: Permission bitfield, `channel_type`: Channel type | `uint64_t`: Filtered permission bitfield | Apply thread inheritance rule (clear `SEND_MESSAGES` for thread types) |
-| `dc_permissions_apply_timed_out_mask(uint64_t perms)` | `perms`: Permission bitfield | `uint64_t`: Filtered permission bitfield | Apply timed-out member mask (`VIEW_CHANNEL` + `READ_MESSAGE_HISTORY` only) |
+| `dc_permissions_has(dc_permissions_t perms, dc_permissions_t flag)` | `perms`: Permission bitfield, `flag`: One flag or combined mask to test | `int`: 1 when every bit in `flag` is set, 0 otherwise | Test a permission mask without modifying it |
+| `dc_permissions_compute_base(dc_snowflake_t guild_id, dc_snowflake_t guild_owner_id, dc_snowflake_t member_user_id, const dc_role_list_t* roles, const dc_vec_t* member_role_ids, dc_permissions_t* out_permissions)` | `guild_id`: Guild ID (also @everyone role ID), `guild_owner_id`: Guild owner user ID (0 if unknown), `member_user_id`: Member user ID, `roles`: Guild role list, `member_role_ids`: Member role IDs (`dc_snowflake_t` vec), `out_permissions`: Output permissions bitfield | `dc_status_t`: `DC_OK` on success, error code on failure | Compute guild-level base permissions for a member (roles only) |
+| `dc_permissions_compute_overwrites(dc_permissions_t base_permissions, dc_snowflake_t guild_id, dc_snowflake_t member_user_id, const dc_vec_t* member_role_ids, const dc_vec_t* permission_overwrites, dc_permissions_t* out_permissions)` | `base_permissions`: Base permission bitfield, `guild_id`: Guild ID, `member_user_id`: Member user ID, `member_role_ids`: Member role IDs (`dc_snowflake_t` vec), `permission_overwrites`: Overwrites (`dc_permission_overwrite_t` vec), `out_permissions`: Output permissions bitfield | `dc_status_t`: `DC_OK` on success, error code on failure | Apply channel permission overwrites to a base permission set |
+| `dc_permissions_compute_channel(dc_snowflake_t guild_id, dc_snowflake_t guild_owner_id, const dc_role_list_t* roles, const dc_guild_member_t* member, const dc_channel_t* channel, dc_permissions_t* out_permissions)` | `guild_id`: Guild ID, `guild_owner_id`: Guild owner user ID (0 if unknown), `roles`: Guild role list, `member`: Guild member (must include `user.id`), `channel`: Channel (uses `permission_overwrites`), `out_permissions`: Output permissions bitfield | `dc_status_t`: `DC_OK` on success, error code on failure | Compute base + overwrites for a channel |
+| `dc_permissions_apply_implicit_text(dc_permissions_t perms)` | `perms`: Permission bitfield | `dc_permissions_t`: Filtered permission bitfield | Apply documented implicit permission rules for text-like channels |
+| `dc_permissions_apply_thread_rules(dc_permissions_t perms, dc_channel_type_t channel_type)` | `perms`: Permission bitfield, `channel_type`: Channel type | `dc_permissions_t`: Filtered permission bitfield | Apply thread inheritance rule (clear `SEND_MESSAGES` for thread types) |
+| `dc_permissions_apply_timed_out_mask(dc_permissions_t perms)` | `perms`: Permission bitfield | `dc_permissions_t`: Filtered permission bitfield | Apply timed-out member mask (`VIEW_CHANNEL` + `READ_MESSAGE_HISTORY` only) |
 
 **Notes**
 - Permission bit constants are defined as `DC_PERMISSION_*`, plus `DC_PERMISSIONS_NONE` and `DC_PERMISSIONS_ALL`.
@@ -1316,6 +1326,21 @@ Use this router setup with client config like:
 | `dc_presence_init(dc_presence_t* presence)` | `presence`: Presence to initialize | `dc_status_t`: `DC_OK` on success, error code on failure | Initialize presence struct |
 | `dc_presence_free(dc_presence_t* presence)` | `presence`: Presence to free | `void` | Free presence-owned fields |
 | `dc_presence_status_from_string(const char* status_str)` | `status_str`: Status string ("online", "idle", "dnd", "offline") | `dc_presence_status_t`: Mapped enum value | Parse presence status string to enum |
+
+### Interaction Model (`model/dc_interaction.h`)
+
+| Function | Parameters | Return Value | Description |
+|----------|------------|--------------|-------------|
+| `dc_interaction_data_init(dc_interaction_data_t* data)` | `data`: Interaction data object to initialize | `dc_status_t`: `DC_OK` on success, error code on failure | Initialize optional fields and owned raw-JSON strings |
+| `dc_interaction_data_free(dc_interaction_data_t* data)` | `data`: Interaction data object to free | `void` | Free every owned string and reset the object to zero; NULL-safe |
+| `dc_interaction_init(dc_interaction_t* interaction)` | `interaction`: Interaction object to initialize | `dc_status_t`: `DC_OK` on success, error code on failure | Initialize the interaction and all nested member, user, message, data, token, locale, and raw-JSON storage |
+| `dc_interaction_free(dc_interaction_t* interaction)` | `interaction`: Interaction object to free | `void` | Recursively free owned fields and reset the object to zero; NULL-safe |
+
+Initialize these structs before passing them to
+`dc_gateway_event_parse_interaction_create`. On initialization failure, the
+functions release any fields initialized earlier in the same call. Complex
+interaction sections that do not yet have dedicated typed models are preserved
+in the corresponding `*_json` strings and guarded by `has_*` fields.
 
 ### Message Model (`model/dc_message.h`)
 

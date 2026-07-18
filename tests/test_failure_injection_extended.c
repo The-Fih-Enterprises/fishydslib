@@ -559,12 +559,7 @@ static scenario_result_t scenario_user_serialize(size_t fail_at) {
     result = fi_capture_result(status);
 
     if (result.injected) {
-        if (status == DC_ERROR_JSON) {
-            expected_failuref("JSON-ALLOC-001", name, fail_at,
-                              "serializer maps allocator failure to JSON error");
-        } else {
-            expect_status(name, fail_at, DC_ERROR_OUT_OF_MEMORY, status);
-        }
+        expect_status(name, fail_at, DC_ERROR_OUT_OF_MEMORY, status);
         expect_true(name, fail_at,
                     strcmp(dc_string_cstr(&output), "sentinel-json") == 0,
                     "failed serializer clobbered prior output content");
@@ -589,6 +584,107 @@ static scenario_result_t scenario_user_serialize(size_t fail_at) {
     dc_json_doc_free(&verify_doc);
     dc_string_free(&output);
     dc_user_free(&user);
+    fi_scope_end(&scope, name, fail_at);
+    return result;
+}
+
+static scenario_result_t scenario_json_mut_writer(size_t fail_at) {
+    static const char name[] = "json mutable writer";
+    static const char payload[] =
+        "a deliberately long JSON string that requires destination growth";
+    fi_scope_t scope;
+    dc_json_mut_doc_t document;
+    dc_string_t output;
+    dc_status_t status = DC_ERROR_UNKNOWN;
+    scenario_result_t result = {0, 0, 0};
+    size_t old_capacity = 0;
+
+    memset(&document, 0, sizeof(document));
+    memset(&output, 0, sizeof(output));
+    if (!fi_scope_begin(&scope, name, fail_at)) return result;
+    status = dc_json_mut_doc_create(&document);
+    if (status == DC_OK) {
+        status = dc_json_mut_set_string(&document, document.root, "payload", payload);
+    }
+    if (status == DC_OK) status = dc_string_init_from_cstr(&output, "sentinel");
+    if (status != DC_OK) {
+        expect_status(name, fail_at, DC_OK, status);
+        dc_string_free(&output);
+        dc_json_mut_doc_free(&document);
+        fi_scope_end(&scope, name, fail_at);
+        return result;
+    }
+    old_capacity = output.capacity;
+
+    fi_arm(fail_at);
+    status = dc_json_write_mut_doc_to_string(document.doc, 0u, &output);
+    result = fi_capture_result(status);
+
+    if (result.injected) {
+        expect_status(name, fail_at, DC_ERROR_OUT_OF_MEMORY, status);
+        expect_true(name, fail_at, strcmp(dc_string_cstr(&output), "sentinel") == 0,
+                    "failed mutable writer clobbered prior output");
+        expect_true(name, fail_at, output.length == strlen("sentinel"),
+                    "failed mutable writer changed output length");
+        expect_true(name, fail_at, output.capacity == old_capacity,
+                    "failed mutable writer changed output capacity");
+    } else {
+        expect_status(name, fail_at, DC_OK, status);
+        expect_true(name, fail_at, strstr(dc_string_cstr(&output), payload) != NULL,
+                    "mutable writer omitted payload");
+    }
+
+    dc_string_free(&output);
+    dc_json_mut_doc_free(&document);
+    fi_scope_end(&scope, name, fail_at);
+    return result;
+}
+
+static scenario_result_t scenario_json_value_writer(size_t fail_at) {
+    static const char name[] = "json immutable writer";
+    static const char source[] =
+        "{\"payload\":\"a deliberately long JSON string that requires destination growth\"}";
+    fi_scope_t scope;
+    dc_json_doc_t document;
+    dc_string_t output;
+    dc_status_t status = DC_ERROR_UNKNOWN;
+    scenario_result_t result = {0, 0, 0};
+    size_t old_capacity = 0;
+
+    memset(&document, 0, sizeof(document));
+    memset(&output, 0, sizeof(output));
+    if (!fi_scope_begin(&scope, name, fail_at)) return result;
+    status = dc_json_parse(source, &document);
+    if (status == DC_OK) status = dc_string_init_from_cstr(&output, "sentinel");
+    if (status != DC_OK) {
+        expect_status(name, fail_at, DC_OK, status);
+        dc_string_free(&output);
+        dc_json_doc_free(&document);
+        fi_scope_end(&scope, name, fail_at);
+        return result;
+    }
+    old_capacity = output.capacity;
+
+    fi_arm(fail_at);
+    status = dc_json_write_value_to_string(document.root, 0u, &output);
+    result = fi_capture_result(status);
+
+    if (result.injected) {
+        expect_status(name, fail_at, DC_ERROR_OUT_OF_MEMORY, status);
+        expect_true(name, fail_at, strcmp(dc_string_cstr(&output), "sentinel") == 0,
+                    "failed immutable writer clobbered prior output");
+        expect_true(name, fail_at, output.length == strlen("sentinel"),
+                    "failed immutable writer changed output length");
+        expect_true(name, fail_at, output.capacity == old_capacity,
+                    "failed immutable writer changed output capacity");
+    } else {
+        expect_status(name, fail_at, DC_OK, status);
+        expect_true(name, fail_at, strcmp(dc_string_cstr(&output), source) == 0,
+                    "immutable writer produced unexpected JSON");
+    }
+
+    dc_string_free(&output);
+    dc_json_doc_free(&document);
     fi_scope_end(&scope, name, fail_at);
     return result;
 }
@@ -675,12 +771,7 @@ static scenario_result_t scenario_http_error_parse(size_t fail_at) {
 
     if (result.injected) {
         int published_partial_state = 0;
-        if (status == DC_ERROR_JSON) {
-            expected_failuref("JSON-ALLOC-001", name, fail_at,
-                              "nested JSON writer maps allocator failure to JSON error");
-        } else {
-            expect_status(name, fail_at, DC_ERROR_OUT_OF_MEMORY, status);
-        }
+        expect_status(name, fail_at, DC_ERROR_OUT_OF_MEMORY, status);
         if (error.code != 77) {
             published_partial_state = 1;
         }
@@ -759,11 +850,8 @@ static scenario_result_t scenario_payload_add_upload(size_t fail_at) {
         expect_true(name, fail_at, upload != NULL,
                     "successful upload append produced no accessible element");
         if (upload) {
-            if (upload->id != (uint32_t)7) {
-                expected_failuref("PAYLOAD-001", name, fail_at,
-                                  "upload id: expected 7, observed %u",
-                                  (unsigned int)upload->id);
-            }
+            expect_true(name, fail_at, upload->id == (uint32_t)7,
+                        "successful upload append lost its id");
             if (strcmp(dc_string_cstr(&upload->filename), "report.txt") != 0) {
                 failf(name, fail_at,
                       "upload filename: expected 'report.txt', observed '%s'",
@@ -817,6 +905,8 @@ int main(void) {
     run_sweep("model component button init", scenario_component_button,
               (size_t)2);
     run_sweep("json user parse", scenario_user_parse, (size_t)10);
+    run_sweep("json mutable writer", scenario_json_mut_writer, (size_t)2);
+    run_sweep("json immutable writer", scenario_json_value_writer, (size_t)2);
     run_sweep("json user serialize", scenario_user_serialize, (size_t)2);
     run_sweep("http add header", scenario_http_add_header, (size_t)3);
     run_sweep("http error parse", scenario_http_error_parse, (size_t)4);

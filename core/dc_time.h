@@ -301,6 +301,7 @@ dc_status_t dc_iso8601_now_local(dc_iso8601_t* timestamp);
  *   second:             00-59
  *   millisecond:        000-999
  *   utc_offset_minutes: -840 to +840  (±14:00, per ISO 8601 §4.2.5.2)
+ *   is_utc:             0 or 1; when 1, utc_offset_minutes must be 0
  *
  * Called internally by all parse, format, and conversion functions.
  * You generally do not need to call this directly unless constructing a
@@ -343,7 +344,8 @@ int dc_iso8601_compare(const dc_iso8601_t* a, const dc_iso8601_t* b);
  * @param seconds    Seconds to add. May be negative.
  * @return DC_OK on success.
  * @return DC_ERROR_NULL_POINTER if timestamp is NULL.
- * @return DC_ERROR_INVALID_PARAM if the result would be before the Unix epoch.
+ * @return DC_ERROR_INVALID_PARAM if the result is outside the representable
+ *         Unix-epoch through year-9999 range.
  */
 dc_status_t dc_iso8601_add_seconds(dc_iso8601_t* timestamp, int64_t seconds);
 
@@ -357,7 +359,8 @@ dc_status_t dc_iso8601_add_seconds(dc_iso8601_t* timestamp, int64_t seconds);
  * @param milliseconds  Milliseconds to add. May be negative.
  * @return DC_OK on success.
  * @return DC_ERROR_NULL_POINTER if timestamp is NULL.
- * @return DC_ERROR_INVALID_PARAM if the result would be before the Unix epoch.
+ * @return DC_ERROR_INVALID_PARAM if the result is outside the representable
+ *         Unix-epoch through year-9999 range.
  */
 dc_status_t dc_iso8601_add_milliseconds(dc_iso8601_t* timestamp, int64_t milliseconds);
 

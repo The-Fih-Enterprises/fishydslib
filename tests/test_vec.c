@@ -12,6 +12,37 @@ int test_vec_main(void) {
     dc_vec_t vec;
     TEST_ASSERT_EQ(DC_OK, dc_vec_init(&vec, sizeof(int)), "vec init");
     TEST_ASSERT_EQ(0u, dc_vec_length(&vec), "vec length empty");
+    TEST_ASSERT_NULL(dc_vec_data(&vec), "fresh empty vec has no logical data");
+
+    dc_vec_t preallocated;
+    TEST_ASSERT_EQ(DC_OK,
+                   dc_vec_init_with_capacity(&preallocated, sizeof(int), (size_t)4),
+                   "preallocated vec init");
+    TEST_ASSERT_EQ((size_t)4, dc_vec_capacity(&preallocated),
+                   "preallocated vec retains capacity");
+    TEST_ASSERT_NULL(dc_vec_data(&preallocated),
+                     "preallocated empty vec has no logical data");
+
+    int preallocated_value = 11;
+    TEST_ASSERT_EQ(DC_OK, dc_vec_push(&preallocated, &preallocated_value),
+                   "push into preallocated vec");
+    TEST_ASSERT_NOT_NULL(dc_vec_data(&preallocated), "non-empty vec exposes data");
+    TEST_ASSERT_EQ(DC_OK, dc_vec_clear(&preallocated), "clear preallocated vec");
+    TEST_ASSERT_EQ((size_t)4, dc_vec_capacity(&preallocated),
+                   "clear retains preallocated capacity");
+    TEST_ASSERT_NULL(dc_vec_data(&preallocated),
+                     "cleared vec has no logical data despite retained capacity");
+
+    TEST_ASSERT_EQ(DC_OK, dc_vec_resize(&preallocated, (size_t)2),
+                   "resize preallocated vec to non-empty");
+    TEST_ASSERT_NOT_NULL(dc_vec_data(&preallocated), "resized non-empty vec exposes data");
+    TEST_ASSERT_EQ(DC_OK, dc_vec_resize(&preallocated, (size_t)0),
+                   "resize preallocated vec to zero");
+    TEST_ASSERT_EQ((size_t)4, dc_vec_capacity(&preallocated),
+                   "resize to zero retains capacity");
+    TEST_ASSERT_NULL(dc_vec_data(&preallocated),
+                     "resized-to-zero vec has no logical data");
+    dc_vec_free(&preallocated);
 
     int v1 = 1, v2 = 2, v3 = 3;
     TEST_ASSERT_EQ(DC_OK, dc_vec_push(&vec, &v1), "push 1");

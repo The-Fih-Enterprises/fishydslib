@@ -40,6 +40,84 @@ int test_json_main(void) {
     TEST_ASSERT_EQ(DC_ERROR_NOT_FOUND, dc_json_get_string(doc.root, "missing", &missing), "missing field");
     
     dc_json_doc_free(&doc);
+
+    const char* signed_boundaries_json =
+        "{\"minimum\":-9223372036854775808,\"maximum\":9223372036854775807,"
+        "\"above\":9223372036854775808,\"uint_max\":18446744073709551615,"
+        "\"null_value\":null}";
+    TEST_ASSERT_EQ(DC_OK, dc_json_parse(signed_boundaries_json, &doc),
+                   "parse signed getter boundaries");
+    value = 0;
+    TEST_ASSERT_EQ(DC_OK, dc_json_get_int64(doc.root, "minimum", &value),
+                   "required signed getter accepts INT64_MIN");
+    TEST_ASSERT_EQ(INT64_MIN, value, "required signed getter INT64_MIN value");
+    TEST_ASSERT_EQ(DC_OK, dc_json_get_int64(doc.root, "maximum", &value),
+                   "required signed getter accepts INT64_MAX");
+    TEST_ASSERT_EQ(INT64_MAX, value, "required signed getter INT64_MAX value");
+
+    static const char* signed_overflow_keys[] = { "above", "uint_max" };
+    for (size_t i = 0;
+         i < sizeof(signed_overflow_keys) / sizeof(signed_overflow_keys[0]);
+         i++) {
+        value = INT64_C(123);
+        TEST_ASSERT_EQ(DC_ERROR_INVALID_FORMAT,
+                       dc_json_get_int64(doc.root, signed_overflow_keys[i], &value),
+                       "required signed getter rejects unsigned overflow");
+        TEST_ASSERT_EQ(INT64_C(123), value,
+                       "failed required signed getter preserves output");
+
+        value = INT64_C(123);
+        TEST_ASSERT_EQ(DC_ERROR_INVALID_FORMAT,
+                       dc_json_get_int64_opt(doc.root, signed_overflow_keys[i],
+                                             &value, INT64_C(9)),
+                       "defaulting signed getter rejects unsigned overflow");
+        TEST_ASSERT_EQ(INT64_C(123), value,
+                       "failed defaulting signed getter preserves output");
+
+        dc_optional_i64_t optional_i64 = { .value = INT64_C(123), .is_set = 7 };
+        TEST_ASSERT_EQ(DC_ERROR_INVALID_FORMAT,
+                       dc_json_get_int64_optional(doc.root, signed_overflow_keys[i],
+                                                  &optional_i64),
+                       "optional signed getter rejects unsigned overflow");
+        TEST_ASSERT_EQ(7, optional_i64.is_set,
+                       "failed optional signed getter preserves presence state");
+        TEST_ASSERT_EQ(INT64_C(123), optional_i64.value,
+                       "failed optional signed getter preserves value");
+
+        dc_nullable_i64_t nullable_i64 = { .value = INT64_C(123), .is_null = 7 };
+        TEST_ASSERT_EQ(DC_ERROR_INVALID_FORMAT,
+                       dc_json_get_int64_nullable(doc.root, signed_overflow_keys[i],
+                                                  &nullable_i64),
+                       "nullable signed getter rejects unsigned overflow");
+        TEST_ASSERT_EQ(7, nullable_i64.is_null,
+                       "failed nullable signed getter preserves null state");
+        TEST_ASSERT_EQ(INT64_C(123), nullable_i64.value,
+                       "failed nullable signed getter preserves value");
+    }
+
+    value = INT64_C(123);
+    TEST_ASSERT_EQ(DC_OK,
+                   dc_json_get_int64_opt(doc.root, "missing", &value, INT64_C(9)),
+                   "defaulting signed getter handles missing field");
+    TEST_ASSERT_EQ(INT64_C(9), value, "missing signed field uses default");
+    TEST_ASSERT_EQ(DC_OK,
+                   dc_json_get_int64_opt(doc.root, "null_value", &value, INT64_C(8)),
+                   "defaulting signed getter handles null field");
+    TEST_ASSERT_EQ(INT64_C(8), value, "null signed field uses default");
+
+    dc_optional_i64_t missing_i64 = { .value = INT64_C(123), .is_set = 1 };
+    TEST_ASSERT_EQ(DC_OK, dc_json_get_int64_optional(doc.root, "missing", &missing_i64),
+                   "optional signed getter handles missing field");
+    TEST_ASSERT_EQ(0, missing_i64.is_set, "missing optional signed field is unset");
+    TEST_ASSERT_EQ(INT64_C(0), missing_i64.value, "missing optional signed value is zero");
+
+    dc_nullable_i64_t null_i64 = { .value = INT64_C(123), .is_null = 0 };
+    TEST_ASSERT_EQ(DC_OK,
+                   dc_json_get_int64_nullable(doc.root, "null_value", &null_i64),
+                   "nullable signed getter handles null field");
+    TEST_ASSERT_EQ(1, null_i64.is_null, "nullable signed field reports null");
+    TEST_ASSERT_EQ(INT64_C(0), null_i64.value, "nullable null signed value is zero");
+    dc_json_doc_free(&doc);
     
     /* Parse JSON with optional fields */
     const char* opt_json = "{\"required\":\"yes\",\"optional\":null}";

@@ -37,6 +37,28 @@ static const yyjson_alc* dc_yyjson_dc_allocator(void) {
     return &alc;
 }
 
+static dc_status_t dc_json_write_error_status(const yyjson_write_err* err) {
+    if (err && err->code == YYJSON_WRITE_ERROR_MEMORY_ALLOCATION) {
+        return DC_ERROR_OUT_OF_MEMORY;
+    }
+    return DC_ERROR_JSON;
+}
+
+static dc_status_t dc_json_get_sint_checked(yyjson_val* val, int64_t* out) {
+    if (!val || !out) return DC_ERROR_NULL_POINTER;
+    if (yyjson_is_sint(val)) {
+        *out = yyjson_get_sint(val);
+        return DC_OK;
+    }
+    if (yyjson_is_uint(val)) {
+        uint64_t value = yyjson_get_uint(val);
+        if (value > (uint64_t)INT64_MAX) return DC_ERROR_INVALID_FORMAT;
+        *out = (int64_t)value;
+        return DC_OK;
+    }
+    return DC_ERROR_INVALID_FORMAT;
+}
+
 static dc_status_t dc_parse_u64_strict(const char* str, uint64_t* out) {
     if (!str || !out) return DC_ERROR_NULL_POINTER;
     if (*str == '\0') return DC_ERROR_PARSE_ERROR;
@@ -144,10 +166,10 @@ dc_status_t dc_json_write_mut_doc_to_string(const yyjson_mut_doc* doc, uint32_t 
     if (!doc || !result) return DC_ERROR_NULL_POINTER;
 
     size_t json_len = 0;
-    yyjson_write_err err;
+    yyjson_write_err err = { 0 };
     char* json = yyjson_mut_write_opts(doc, (yyjson_write_flag)flags,
                                        dc_yyjson_dc_allocator(), &json_len, &err);
-    if (!json) return DC_ERROR_JSON;
+    if (!json) return dc_json_write_error_status(&err);
 
     dc_status_t st = dc_string_set_buffer(result, json, json_len);
     dc_free(json);
@@ -158,10 +180,10 @@ dc_status_t dc_json_write_value_to_string(const yyjson_val* val, uint32_t flags,
     if (!val || !result) return DC_ERROR_NULL_POINTER;
 
     size_t json_len = 0;
-    yyjson_write_err err;
+    yyjson_write_err err = { 0 };
     char* json = yyjson_val_write_opts(val, (yyjson_write_flag)flags,
                                        dc_yyjson_dc_allocator(), &json_len, &err);
-    if (!json) return DC_ERROR_JSON;
+    if (!json) return dc_json_write_error_status(&err);
 
     dc_status_t st = dc_string_set_buffer(result, json, json_len);
     dc_free(json);
@@ -194,10 +216,7 @@ dc_status_t dc_json_get_int64(yyjson_val* val, const char* key, int64_t* result)
     
     yyjson_val* field = yyjson_obj_get(val, key);
     if (!field) return DC_ERROR_NOT_FOUND;
-    if (!yyjson_is_int(field)) return DC_ERROR_INVALID_FORMAT;
-    
-    *result = yyjson_get_sint(field);
-    return DC_OK;
+    return dc_json_get_sint_checked(field, result);
 }
 
 dc_status_t dc_json_get_uint64(yyjson_val* val, const char* key, uint64_t* result) {
@@ -286,10 +305,7 @@ dc_status_t dc_json_get_int64_opt(yyjson_val* val, const char* key, int64_t* res
         *result = default_val;
         return DC_OK;
     }
-    if (!yyjson_is_int(field)) return DC_ERROR_INVALID_FORMAT;
-    
-    *result = yyjson_get_sint(field);
-    return DC_OK;
+    return dc_json_get_sint_checked(field, result);
 }
 
 dc_status_t dc_json_get_uint64_opt(yyjson_val* val, const char* key, uint64_t* result, uint64_t default_val) {
@@ -417,10 +433,12 @@ dc_status_t dc_json_get_int64_optional(yyjson_val* val, const char* key, dc_opti
         return DC_OK;
     }
     if (yyjson_is_null(field)) return DC_ERROR_INVALID_FORMAT;
-    if (!yyjson_is_int(field)) return DC_ERROR_INVALID_FORMAT;
+    int64_t value = 0;
+    dc_status_t status = dc_json_get_sint_checked(field, &value);
+    if (status != DC_OK) return status;
 
     out->is_set = 1;
-    out->value = yyjson_get_sint(field);
+    out->value = value;
     return DC_OK;
 }
 
@@ -435,10 +453,12 @@ dc_status_t dc_json_get_int64_nullable(yyjson_val* val, const char* key, dc_null
         out->value = 0;
         return DC_OK;
     }
-    if (!yyjson_is_int(field)) return DC_ERROR_INVALID_FORMAT;
+    int64_t value = 0;
+    dc_status_t status = dc_json_get_sint_checked(field, &value);
+    if (status != DC_OK) return status;
 
     out->is_null = 0;
-    out->value = yyjson_get_sint(field);
+    out->value = value;
     return DC_OK;
 }
 

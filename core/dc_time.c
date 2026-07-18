@@ -8,6 +8,9 @@
 #include <string.h>
 #include <limits.h>
 
+#define DC_ISO8601_MAX_UNIX_SECONDS UINT64_C(253402300799)
+#define DC_ISO8601_MAX_UNIX_MS UINT64_C(253402300799999)
+
 static int dc_is_leap_year(int year) {
     return (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
 }
@@ -138,6 +141,7 @@ dc_status_t dc_iso8601_parse(const char* str, dc_iso8601_t* timestamp) {
     } else if (str[i] == '+' || str[i] == '-') {
         int sign = (str[i] == '-') ? -1 : 1;
         i++;
+        if (len - i != (size_t)5) return DC_ERROR_INVALID_FORMAT;
         int off_hour = 0;
         int off_min = 0;
         if (!dc_parse_fixed_int(str + i, (size_t)2, &off_hour)) return DC_ERROR_INVALID_FORMAT;
@@ -145,6 +149,9 @@ dc_status_t dc_iso8601_parse(const char* str, dc_iso8601_t* timestamp) {
         if (str[i++] != ':') return DC_ERROR_INVALID_FORMAT;
         if (!dc_parse_fixed_int(str + i, (size_t)2, &off_min)) return DC_ERROR_INVALID_FORMAT;
         i += 2;
+        if (off_hour > 14 || off_min > 59 || (off_hour == 14 && off_min != 0)) {
+            return DC_ERROR_INVALID_PARAM;
+        }
         timestamp->utc_offset_minutes = sign * (off_hour * 60 + off_min);
         timestamp->is_utc = 0;
     } else {
@@ -216,7 +223,13 @@ dc_status_t dc_iso8601_to_unix(const dc_iso8601_t* timestamp, time_t* unix_times
     uint64_t ms = 0;
     dc_status_t status = dc_iso8601_to_unix_ms(timestamp, &ms);
     if (status != DC_OK) return status;
-    *unix_timestamp = (time_t)(ms / 1000);
+    uint64_t seconds = ms / UINT64_C(1000);
+    time_t converted = (time_t)seconds;
+    if ((((time_t)-1 < (time_t)0) && converted < (time_t)0) ||
+        (uintmax_t)converted != (uintmax_t)seconds) {
+        return DC_ERROR_INVALID_PARAM;
+    }
+    *unix_timestamp = converted;
     return DC_OK;
 }
 
@@ -230,19 +243,28 @@ dc_status_t dc_iso8601_to_unix_ms(const dc_iso8601_t* timestamp, uint64_t* unix_
     int offset = timestamp->is_utc ? 0 : timestamp->utc_offset_minutes;
     seconds -= (int64_t)offset * 60;
     int64_t ms = seconds * 1000 + timestamp->millisecond;
-    if (ms < 0) return DC_ERROR_INVALID_PARAM;
+    if (ms < 0 || (uint64_t)ms > DC_ISO8601_MAX_UNIX_MS) {
+        return DC_ERROR_INVALID_PARAM;
+    }
     *unix_timestamp_ms = (uint64_t)ms;
     return DC_OK;
 }
 
 dc_status_t dc_iso8601_from_unix(time_t unix_timestamp, dc_iso8601_t* timestamp) {
     if (!timestamp) return DC_ERROR_NULL_POINTER;
-    if (unix_timestamp < 0) return DC_ERROR_INVALID_PARAM;
-    return dc_iso8601_from_unix_ms((uint64_t)unix_timestamp * 1000ULL, timestamp);
+    if (((time_t)-1 < (time_t)0) && unix_timestamp < (time_t)0) {
+        return DC_ERROR_INVALID_PARAM;
+    }
+    uintmax_t seconds = (uintmax_t)unix_timestamp;
+    if (seconds > (uintmax_t)DC_ISO8601_MAX_UNIX_SECONDS) {
+        return DC_ERROR_INVALID_PARAM;
+    }
+    return dc_iso8601_from_unix_ms((uint64_t)seconds * UINT64_C(1000), timestamp);
 }
 
 dc_status_t dc_iso8601_from_unix_ms(uint64_t unix_timestamp_ms, dc_iso8601_t* timestamp) {
     if (!timestamp) return DC_ERROR_NULL_POINTER;
+    if (unix_timestamp_ms > DC_ISO8601_MAX_UNIX_MS) return DC_ERROR_INVALID_PARAM;
     int64_t total_ms = (int64_t)unix_timestamp_ms;
     int64_t seconds = total_ms / 1000;
     int millisecond = (int)(total_ms % 1000);
@@ -261,16 +283,21 @@ dc_status_t dc_iso8601_from_unix_ms(uint64_t unix_timestamp_ms, dc_iso8601_t* ti
     int year = 0, month = 0, day = 0;
     dc_civil_from_days(days, &year, &month, &day);
 
-    timestamp->year = year;
-    timestamp->month = month;
-    timestamp->day = day;
-    timestamp->hour = (int)(rem / 3600);
-    timestamp->minute = (int)((rem % 3600) / 60);
-    timestamp->second = (int)(rem % 60);
-    timestamp->millisecond = millisecond;
-    timestamp->utc_offset_minutes = 0;
-    timestamp->is_utc = 1;
-    return dc_iso8601_validate(timestamp);
+    dc_iso8601_t converted = {
+        .year = year,
+        .month = month,
+        .day = day,
+        .hour = (int)(rem / 3600),
+        .minute = (int)((rem % 3600) / 60),
+        .second = (int)(rem % 60),
+        .millisecond = millisecond,
+        .utc_offset_minutes = 0,
+        .is_utc = 1
+    };
+    dc_status_t status = dc_iso8601_validate(&converted);
+    if (status != DC_OK) return status;
+    *timestamp = converted;
+    return DC_OK;
 }
 
 dc_status_t dc_iso8601_now_utc(dc_iso8601_t* timestamp) {
@@ -315,6 +342,8 @@ dc_status_t dc_iso8601_validate(const dc_iso8601_t* timestamp) {
     if (timestamp->second < 0 || timestamp->second > 59) return DC_ERROR_INVALID_PARAM;
     if (timestamp->millisecond < 0 || timestamp->millisecond > 999) return DC_ERROR_INVALID_PARAM;
     if (timestamp->utc_offset_minutes < -14 * 60 || timestamp->utc_offset_minutes > 14 * 60) return DC_ERROR_INVALID_PARAM;
+    if (timestamp->is_utc != 0 && timestamp->is_utc != 1) return DC_ERROR_INVALID_PARAM;
+    if (timestamp->is_utc == 1 && timestamp->utc_offset_minutes != 0) return DC_ERROR_INVALID_PARAM;
     return DC_OK;
 }
 
@@ -331,9 +360,26 @@ dc_status_t dc_iso8601_add_seconds(dc_iso8601_t* timestamp, int64_t seconds) {
     uint64_t ms = 0;
     dc_status_t status = dc_iso8601_to_unix_ms(timestamp, &ms);
     if (status != DC_OK) return status;
-    int64_t new_ms = (int64_t)ms + seconds * 1000;
-    if (new_ms < 0) return DC_ERROR_INVALID_PARAM;
-    return dc_iso8601_from_unix_ms((uint64_t)new_ms, timestamp);
+
+    uint64_t magnitude = seconds < 0
+        ? (uint64_t)(-(seconds + INT64_C(1))) + UINT64_C(1)
+        : (uint64_t)seconds;
+    uint64_t new_ms = 0;
+    if (seconds < 0) {
+        if (magnitude > ms / UINT64_C(1000)) return DC_ERROR_INVALID_PARAM;
+        new_ms = ms - magnitude * UINT64_C(1000);
+    } else {
+        if (magnitude > (DC_ISO8601_MAX_UNIX_MS - ms) / UINT64_C(1000)) {
+            return DC_ERROR_INVALID_PARAM;
+        }
+        new_ms = ms + magnitude * UINT64_C(1000);
+    }
+
+    dc_iso8601_t result;
+    status = dc_iso8601_from_unix_ms(new_ms, &result);
+    if (status != DC_OK) return status;
+    *timestamp = result;
+    return DC_OK;
 }
 
 dc_status_t dc_iso8601_add_milliseconds(dc_iso8601_t* timestamp, int64_t milliseconds) {
@@ -341,9 +387,24 @@ dc_status_t dc_iso8601_add_milliseconds(dc_iso8601_t* timestamp, int64_t millise
     uint64_t ms = 0;
     dc_status_t status = dc_iso8601_to_unix_ms(timestamp, &ms);
     if (status != DC_OK) return status;
-    int64_t new_ms = (int64_t)ms + milliseconds;
-    if (new_ms < 0) return DC_ERROR_INVALID_PARAM;
-    return dc_iso8601_from_unix_ms((uint64_t)new_ms, timestamp);
+
+    uint64_t magnitude = milliseconds < 0
+        ? (uint64_t)(-(milliseconds + INT64_C(1))) + UINT64_C(1)
+        : (uint64_t)milliseconds;
+    uint64_t new_ms = 0;
+    if (milliseconds < 0) {
+        if (magnitude > ms) return DC_ERROR_INVALID_PARAM;
+        new_ms = ms - magnitude;
+    } else {
+        if (magnitude > DC_ISO8601_MAX_UNIX_MS - ms) return DC_ERROR_INVALID_PARAM;
+        new_ms = ms + magnitude;
+    }
+
+    dc_iso8601_t result;
+    status = dc_iso8601_from_unix_ms(new_ms, &result);
+    if (status != DC_OK) return status;
+    *timestamp = result;
+    return DC_OK;
 }
 
 dc_status_t dc_iso8601_diff_seconds(const dc_iso8601_t* a, const dc_iso8601_t* b, int64_t* diff_seconds) {
