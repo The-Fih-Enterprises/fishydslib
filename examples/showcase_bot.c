@@ -19,6 +19,16 @@
 #include <inttypes.h>
 #include <yyjson.h>
 
+#if !defined(_WIN32)
+#include <sys/statvfs.h>
+#include <sys/utsname.h>
+#include <unistd.h>
+#endif
+
+#if defined(__ANDROID__)
+#include <sys/system_properties.h>
+#endif
+
 #include "client/dc_components_v2.h"
 #include "client/dc_message_payload.h"
 #include "gw/dc_events.h"
@@ -326,6 +336,477 @@ static dc_status_t showcase_add_navigation(dc_component_t* container) {
     return st;
 }
 
+typedef struct {
+    char manufacturer[64];
+    char model[128];
+    char device[96];
+    char os[160];
+    char hostname[128];
+    char kernel[160];
+    char architecture[64];
+    char cpu[192];
+    unsigned int cpu_cores;
+    double cpu_max_mhz;
+    double load_1m;
+    uint64_t memory_total_kib;
+    uint64_t memory_available_kib;
+    uint64_t process_rss_kib;
+    uint64_t disk_total_bytes;
+    uint64_t disk_available_bytes;
+    double uptime_seconds;
+} showcase_system_info_t;
+
+static void showcase_copy_system_value(char* destination,
+                                       size_t destination_size,
+                                       const char* source) {
+    size_t length = 0u;
+    if (!destination || destination_size == 0u) return;
+    destination[0] = '\0';
+    if (!source) return;
+    length = strlen(source);
+    if (length >= destination_size) length = destination_size - 1u;
+    memcpy(destination, source, length);
+    destination[length] = '\0';
+}
+
+static void showcase_trim_system_value(char* value) {
+    char* first = value;
+    size_t length = 0u;
+    if (!value) return;
+    while (*first == ' ' || *first == '\t') first++;
+    if (first != value) memmove(value, first, strlen(first) + 1u);
+    length = strlen(value);
+    while (length > 0u &&
+           (value[length - 1u] == ' ' || value[length - 1u] == '\t' ||
+            value[length - 1u] == '\r' || value[length - 1u] == '\n')) {
+        value[--length] = '\0';
+    }
+    if (length >= 2u &&
+        ((value[0] == '"' && value[length - 1u] == '"') ||
+         (value[0] == '\'' && value[length - 1u] == '\''))) {
+        memmove(value, value + 1u, length - 2u);
+        value[length - 2u] = '\0';
+    }
+}
+
+static int showcase_read_first_line(const char* path,
+                                    char* out,
+                                    size_t out_size) {
+    FILE* file = NULL;
+    if (!path || !out || out_size == 0u) return 0;
+    file = fopen(path, "rb");
+    if (!file) return 0;
+    out[0] = '\0';
+    if (!fgets(out, (int)out_size, file)) out[0] = '\0';
+    (void)fclose(file);
+    showcase_trim_system_value(out);
+    return out[0] != '\0';
+}
+
+static int showcase_read_key_value(const char* path,
+                                   const char* key,
+                                   char separator,
+                                   char* out,
+                                   size_t out_size) {
+    FILE* file = NULL;
+    char line[512];
+    size_t key_length = 0u;
+    int found = 0;
+    if (!path || !key || !out || out_size == 0u) return 0;
+    file = fopen(path, "rb");
+    if (!file) return 0;
+    key_length = strlen(key);
+    while (fgets(line, (int)sizeof(line), file)) {
+        char* value = NULL;
+        if (strncmp(line, key, key_length) != 0) continue;
+        value = line + key_length;
+        while (*value == ' ' || *value == '\t') value++;
+        if (*value != separator) continue;
+        value++;
+        showcase_copy_system_value(out, out_size, value);
+        showcase_trim_system_value(out);
+        found = out[0] != '\0';
+        break;
+    }
+    (void)fclose(file);
+    return found;
+}
+
+#if defined(__ANDROID__)
+static int showcase_android_property(const char* name,
+                                     char* out,
+                                     size_t out_size) {
+    char value[PROP_VALUE_MAX];
+    int length = 0;
+    if (!name || !out || out_size == 0u) return 0;
+    length = __system_property_get(name, value);
+    if (length <= 0) {
+        out[0] = '\0';
+        return 0;
+    }
+    showcase_copy_system_value(out, out_size, value);
+    showcase_trim_system_value(out);
+    return out[0] != '\0';
+}
+#endif
+
+static void showcase_read_memory_info(showcase_system_info_t* info) {
+    FILE* file = NULL;
+    char line[256];
+    if (!info) return;
+    file = fopen("/proc/meminfo", "rb");
+    if (!file) return;
+    while (fgets(line, (int)sizeof(line), file)) {
+        uint64_t value = 0u;
+        if (sscanf(line, "MemTotal: %" SCNu64 " kB", &value) == 1) {
+            info->memory_total_kib = value;
+        } else if (sscanf(line, "MemAvailable: %" SCNu64 " kB", &value) == 1) {
+            info->memory_available_kib = value;
+        }
+    }
+    (void)fclose(file);
+
+    file = fopen("/proc/self/status", "rb");
+    if (!file) return;
+    while (fgets(line, (int)sizeof(line), file)) {
+        uint64_t value = 0u;
+        if (sscanf(line, "VmRSS: %" SCNu64 " kB", &value) == 1) {
+            info->process_rss_kib = value;
+            break;
+        }
+    }
+    (void)fclose(file);
+}
+
+static void showcase_read_cpu_info(showcase_system_info_t* info) {
+    char value[192];
+    if (!info) return;
+#if defined(__ANDROID__)
+    {
+        char vendor[64];
+        char model[128];
+        int has_vendor = showcase_android_property(
+            "ro.soc.manufacturer", vendor, sizeof(vendor));
+        int has_model = showcase_android_property(
+            "ro.soc.model", model, sizeof(model));
+        if (has_vendor && has_model) {
+            (void)snprintf(info->cpu, sizeof(info->cpu), "%s %s", vendor, model);
+        } else if (has_model) {
+            showcase_copy_system_value(info->cpu, sizeof(info->cpu), model);
+        }
+    }
+#endif
+    if (info->cpu[0] == '\0' &&
+        showcase_read_key_value("/proc/cpuinfo", "Hardware", ':',
+                                value, sizeof(value))) {
+        showcase_copy_system_value(info->cpu, sizeof(info->cpu), value);
+    }
+    if (info->cpu[0] == '\0' &&
+        showcase_read_key_value("/proc/cpuinfo", "model name", ':',
+                                value, sizeof(value))) {
+        showcase_copy_system_value(info->cpu, sizeof(info->cpu), value);
+    }
+    if (info->cpu[0] == '\0' &&
+        showcase_read_key_value("/proc/cpuinfo", "Processor", ':',
+                                value, sizeof(value))) {
+        showcase_copy_system_value(info->cpu, sizeof(info->cpu), value);
+    }
+#if !defined(_WIN32)
+    {
+        long cores = sysconf(_SC_NPROCESSORS_ONLN);
+        if (cores > 0) info->cpu_cores = (unsigned int)cores;
+    }
+#endif
+    for (unsigned int core = 0u; core < info->cpu_cores; core++) {
+        char path[128];
+        char frequency[64];
+        char* end = NULL;
+        unsigned long kilohertz = 0ul;
+        int written = snprintf(
+            path, sizeof(path),
+            "/sys/devices/system/cpu/cpu%u/cpufreq/cpuinfo_max_freq", core);
+        if (written < 0 || (size_t)written >= sizeof(path) ||
+            !showcase_read_first_line(path, frequency, sizeof(frequency))) {
+            continue;
+        }
+        errno = 0;
+        kilohertz = strtoul(frequency, &end, 10);
+        if (errno == 0 && end != frequency && *end == '\0' &&
+            (double)kilohertz / 1000.0 > info->cpu_max_mhz) {
+            info->cpu_max_mhz = (double)kilohertz / 1000.0;
+        }
+    }
+}
+
+static void showcase_collect_system_info(showcase_system_info_t* info) {
+    char value[192];
+    if (!info) return;
+    memset(info, 0, sizeof(*info));
+    showcase_copy_system_value(info->manufacturer, sizeof(info->manufacturer),
+                               "Unknown manufacturer");
+    showcase_copy_system_value(info->model, sizeof(info->model), "Unknown device");
+    showcase_copy_system_value(info->device, sizeof(info->device), "unknown");
+    showcase_copy_system_value(info->os, sizeof(info->os), "Unknown OS");
+    showcase_copy_system_value(info->hostname, sizeof(info->hostname), "unknown");
+    showcase_copy_system_value(info->kernel, sizeof(info->kernel), "unknown");
+    showcase_copy_system_value(info->architecture, sizeof(info->architecture),
+                               "unknown");
+    showcase_copy_system_value(info->cpu, sizeof(info->cpu), "Unknown CPU");
+
+#if !defined(_WIN32)
+    {
+        struct utsname system_name;
+        struct statvfs disk;
+        if (uname(&system_name) == 0) {
+            showcase_copy_system_value(info->hostname, sizeof(info->hostname),
+                                       system_name.nodename);
+            showcase_copy_system_value(info->architecture,
+                                       sizeof(info->architecture),
+                                       system_name.machine);
+            (void)snprintf(info->kernel, sizeof(info->kernel), "%s %s",
+                           system_name.sysname, system_name.release);
+        }
+        if (statvfs(".", &disk) == 0) {
+            info->disk_total_bytes =
+                (uint64_t)disk.f_blocks * (uint64_t)disk.f_frsize;
+            info->disk_available_bytes =
+                (uint64_t)disk.f_bavail * (uint64_t)disk.f_frsize;
+        }
+    }
+#endif
+
+#if defined(__ANDROID__)
+    if (showcase_android_property("ro.product.manufacturer",
+                                  value, sizeof(value))) {
+        showcase_copy_system_value(info->manufacturer,
+                                   sizeof(info->manufacturer), value);
+    }
+    if (showcase_android_property("ro.product.model", value, sizeof(value))) {
+        showcase_copy_system_value(info->model, sizeof(info->model), value);
+    }
+    if (showcase_android_property("ro.product.device", value, sizeof(value))) {
+        showcase_copy_system_value(info->device, sizeof(info->device), value);
+    }
+    {
+        char release[64];
+        char api[32];
+        int has_release = showcase_android_property(
+            "ro.build.version.release", release, sizeof(release));
+        int has_api = showcase_android_property(
+            "ro.build.version.sdk", api, sizeof(api));
+        if (has_release && has_api) {
+            (void)snprintf(info->os, sizeof(info->os), "Android %s (API %s)",
+                           release, api);
+        } else if (has_release) {
+            (void)snprintf(info->os, sizeof(info->os), "Android %s", release);
+        }
+    }
+#else
+    if (showcase_read_key_value("/etc/os-release", "PRETTY_NAME", '=',
+                                value, sizeof(value))) {
+        showcase_copy_system_value(info->os, sizeof(info->os), value);
+    }
+    if (showcase_read_first_line("/sys/devices/virtual/dmi/id/sys_vendor",
+                                 value, sizeof(value))) {
+        showcase_copy_system_value(info->manufacturer,
+                                   sizeof(info->manufacturer), value);
+    }
+    if (showcase_read_first_line("/sys/devices/virtual/dmi/id/product_name",
+                                 value, sizeof(value)) ||
+        showcase_read_first_line("/sys/firmware/devicetree/base/model",
+                                 value, sizeof(value))) {
+        showcase_copy_system_value(info->model, sizeof(info->model), value);
+    }
+#endif
+
+    showcase_copy_system_value(info->cpu, sizeof(info->cpu), "");
+    showcase_read_cpu_info(info);
+    if (info->cpu[0] == '\0') {
+        showcase_copy_system_value(info->cpu, sizeof(info->cpu), "Unknown CPU");
+    }
+    showcase_read_memory_info(info);
+    if (showcase_read_first_line("/proc/uptime", value, sizeof(value))) {
+        char* end = NULL;
+        errno = 0;
+        info->uptime_seconds = strtod(value, &end);
+        if (errno != 0 || end == value) info->uptime_seconds = 0.0;
+    }
+    if (showcase_read_first_line("/proc/loadavg", value, sizeof(value))) {
+        char* end = NULL;
+        errno = 0;
+        info->load_1m = strtod(value, &end);
+        if (errno != 0 || end == value) info->load_1m = 0.0;
+    }
+}
+
+static void showcase_format_bytes(uint64_t bytes, char* out, size_t out_size) {
+    static const char* const units[] = {"B", "KiB", "MiB", "GiB", "TiB"};
+    double value = (double)bytes;
+    size_t unit = 0u;
+    if (!out || out_size == 0u) return;
+    while (value >= 1024.0 && unit + 1u < sizeof(units) / sizeof(units[0])) {
+        value /= 1024.0;
+        unit++;
+    }
+    (void)snprintf(out, out_size, value >= 10.0 ? "%.1f %s" : "%.2f %s",
+                   value, units[unit]);
+}
+
+static void showcase_format_uptime(double seconds, char* out, size_t out_size) {
+    uint64_t total_minutes = seconds > 0.0 ? (uint64_t)(seconds / 60.0) : 0u;
+    uint64_t days = total_minutes / (24u * 60u);
+    uint64_t hours = (total_minutes / 60u) % 24u;
+    uint64_t minutes = total_minutes % 60u;
+    if (!out || out_size == 0u) return;
+    if (days > 0u) {
+        (void)snprintf(out, out_size, "%" PRIu64 "d %" PRIu64 "h %" PRIu64 "m",
+                       days, hours, minutes);
+    } else {
+        (void)snprintf(out, out_size, "%" PRIu64 "h %" PRIu64 "m",
+                       hours, minutes);
+    }
+}
+
+static dc_status_t showcase_build_device(dc_message_payload_t* payload) {
+    showcase_system_info_t info;
+    dc_component_t container = {0};
+    dc_component_t row = {0};
+    dc_string_t hardware = {0};
+    dc_string_t resources = {0};
+    dc_string_t software = {0};
+    char memory_used[32];
+    char memory_total[32];
+    char process_memory[32];
+    char disk_used[32];
+    char disk_total[32];
+    char uptime[48];
+    uint64_t used_memory_kib = 0u;
+    uint64_t used_disk_bytes = 0u;
+    double memory_percent = 0.0;
+    double disk_percent = 0.0;
+    dc_status_t st = DC_OK;
+#if defined(__clang__)
+    const char* compiler = "Clang " __clang_version__;
+#elif defined(__GNUC__)
+    const char* compiler = "GCC " __VERSION__;
+#else
+    const char* compiler = "Unknown compiler";
+#endif
+    if (!payload) return DC_ERROR_NULL_POINTER;
+
+    showcase_collect_system_info(&info);
+    used_memory_kib = info.memory_total_kib >= info.memory_available_kib
+                          ? info.memory_total_kib - info.memory_available_kib
+                          : 0u;
+    used_disk_bytes = info.disk_total_bytes >= info.disk_available_bytes
+                          ? info.disk_total_bytes - info.disk_available_bytes
+                          : 0u;
+    if (info.memory_total_kib > 0u) {
+        memory_percent = (double)used_memory_kib * 100.0 /
+                         (double)info.memory_total_kib;
+    }
+    if (info.disk_total_bytes > 0u) {
+        disk_percent = (double)used_disk_bytes * 100.0 /
+                       (double)info.disk_total_bytes;
+    }
+    showcase_format_bytes(used_memory_kib * 1024u,
+                          memory_used, sizeof(memory_used));
+    showcase_format_bytes(info.memory_total_kib * 1024u,
+                          memory_total, sizeof(memory_total));
+    showcase_format_bytes(info.process_rss_kib * 1024u,
+                          process_memory, sizeof(process_memory));
+    showcase_format_bytes(used_disk_bytes, disk_used, sizeof(disk_used));
+    showcase_format_bytes(info.disk_total_bytes, disk_total, sizeof(disk_total));
+    showcase_format_uptime(info.uptime_seconds, uptime, sizeof(uptime));
+
+    st = dc_string_init(&hardware);
+    if (st == DC_OK) st = dc_string_init(&resources);
+    if (st == DC_OK) st = dc_string_init(&software);
+    if (st == DC_OK) {
+        st = dc_string_printf(
+            &hardware,
+            "## %s %s\n"
+            "-# Device `%s` • Host `%s`\n\n"
+            "**CPU**  %s\n"
+            "**Cores**  %u online%s",
+            info.manufacturer, info.model, info.device, info.hostname,
+            info.cpu, info.cpu_cores,
+            info.cpu_max_mhz > 0.0 ? " • frequency detected" : "");
+    }
+    if (st == DC_OK && info.cpu_max_mhz > 0.0) {
+        st = dc_string_append_printf(&hardware, "\n**Peak clock**  %.0f MHz",
+                                     info.cpu_max_mhz);
+    }
+    if (st == DC_OK) {
+        st = dc_string_printf(
+            &resources,
+            "### Resources\n"
+            "**Memory**  %s / %s  `%.1f%%`\n"
+            "**Bot RSS**  %s\n"
+            "**Storage**  %s / %s  `%.1f%%`\n"
+            "**Load**  %.2f (1 min)",
+            memory_used, memory_total, memory_percent, process_memory,
+            disk_used, disk_total, disk_percent, info.load_1m);
+    }
+    if (st == DC_OK) {
+        st = dc_string_printf(
+            &software,
+            "### Software\n"
+            "**OS**  %s\n"
+            "**Kernel**  %s\n"
+            "**Architecture**  %s • %s-endian\n"
+            "**System uptime**  %s\n"
+            "**Bot**  %s %s • C17\n"
+            "**Compiler**  %s",
+            info.os, info.kernel, info.architecture,
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+            "big",
+#else
+            "little",
+#endif
+            uptime, BOT_NAME, BOT_VERSION, compiler);
+    }
+
+    if (st == DC_OK) st = dc_message_payload_init_components_v2(payload);
+    if (st == DC_OK) {
+        st = showcase_add_text_top(
+            payload,
+            "# Device report\n-# Live host telemetry, rendered with Components V2.");
+    }
+    if (st == DC_OK) st = dc_component_v2_container_init(&container);
+    if (st == DC_OK) st = dc_component_v2_set_accent_color(&container, 0x57F287u);
+    if (st == DC_OK) {
+        st = showcase_add_text_child(&container, dc_string_cstr(&hardware));
+    }
+    if (st == DC_OK) st = showcase_add_separator_child(&container, 1, 1);
+    if (st == DC_OK) {
+        st = showcase_add_text_child(&container, dc_string_cstr(&resources));
+    }
+    if (st == DC_OK) st = showcase_add_separator_child(&container, 1, 1);
+    if (st == DC_OK) {
+        st = showcase_add_text_child(&container, dc_string_cstr(&software));
+    }
+    if (st == DC_OK) st = dc_component_v2_action_row_init(&row);
+    if (st == DC_OK) {
+        st = showcase_add_button_child(&row, DC_BUTTON_STYLE_SUCCESS,
+                                       "Refresh", "c2:device:refresh");
+    }
+    if (st == DC_OK) {
+        st = showcase_add_button_child(&row, DC_BUTTON_STYLE_SECONDARY,
+                                       "Home", "c2:nav:home");
+    }
+    if (st == DC_OK) st = dc_component_v2_add_child_move(&container, &row);
+    if (st == DC_OK) st = dc_message_payload_add_component_move(payload, &container);
+
+    dc_string_free(&software);
+    dc_string_free(&resources);
+    dc_string_free(&hardware);
+    dc_component_free(&row);
+    dc_component_free(&container);
+    if (st != DC_OK) dc_message_payload_free(payload);
+    return st;
+}
+
 static dc_status_t showcase_build_panel(dc_message_payload_t* payload) {
     dc_component_t container = {0};
     dc_component_t section = {0};
@@ -353,7 +834,7 @@ static dc_status_t showcase_build_panel(dc_message_payload_t* payload) {
         st = showcase_add_text_child(
             &section,
             "`!c2layout` `!c2controls` `!c2gallery` `!c2theme`\n"
-            "`!c2flow` `!c2limits` `!c2bt` `!c2ui` `!welcome`");
+            "`!c2flow` `!c2limits` `!c2bt` `!c2ui` `!device` `!welcome`");
     }
     if (st == DC_OK) {
         st = dc_component_v2_thumbnail_init(
@@ -1764,6 +2245,7 @@ SHOWCASE_COMPONENT_COMMAND(cmd_c2flow, showcase_build_workflow)
 SHOWCASE_COMPONENT_COMMAND(cmd_c2limits, showcase_build_limits)
 SHOWCASE_COMPONENT_COMMAND(cmd_c2bt, showcase_build_beautiful)
 SHOWCASE_COMPONENT_COMMAND(cmd_c2ui, showcase_build_visual)
+SHOWCASE_COMPONENT_COMMAND(cmd_device, showcase_build_device)
 
 static dc_status_t cmd_api(dc_client_t* client, const dc_message_t* message,
                            const char* args, void* user_data) {
@@ -1776,7 +2258,7 @@ static dc_status_t cmd_api(dc_client_t* client, const dc_message_t* message,
         "!c2theme !c2flow !c2limits !c2bt !c2ui !welcome\n"
         "**Messages:** !raw !serialize !history !message\n"
         "**Typed models:** !me !guild !channel !channels !roles !members\n"
-        "**Gateway/core:** !gateway !status !time !presence <status>\n"
+        "**Gateway/core:** !gateway !status !device !time !presence <status>\n"
         "**Actions:** !typing !react\n\n"
         "The client also exposes moderation, threads, invites, webhooks, "
         "AutoMod, application commands, emojis, stickers, scheduled events, "
@@ -2255,6 +2737,7 @@ static const dc_command_t g_commands[] = {
     {"api", "API surface overview", cmd_api},
     {"ping", "Gateway latency", cmd_ping},
     {"status", "Runtime status", cmd_status},
+    {"device", "Host CPU, memory, storage, and OS", cmd_device},
     {"me", "Current bot user", cmd_me},
     {"guild", "Typed guild", cmd_guild},
     {"channel", "Typed channel", cmd_channel},
@@ -2414,6 +2897,7 @@ static showcase_payload_builder_t showcase_navigation_builder(const char* custom
     if (strcmp(custom_id, "c2:nav:limits") == 0) return showcase_build_limits;
     if (strcmp(custom_id, "c2:nav:beautiful") == 0) return showcase_build_beautiful;
     if (strcmp(custom_id, "c2:nav:visual") == 0) return showcase_build_visual;
+    if (strcmp(custom_id, "c2:device:refresh") == 0) return showcase_build_device;
     return NULL;
 }
 
@@ -2740,6 +3224,7 @@ static dc_status_t showcase_self_test(void) {
         {"limits", showcase_build_limits},
         {"beautiful", showcase_build_beautiful},
         {"visual", showcase_build_visual},
+        {"device", showcase_build_device},
         {"welcome", showcase_build_welcome_demo},
         {"welcome-directory", showcase_build_welcome_directory}
     };
