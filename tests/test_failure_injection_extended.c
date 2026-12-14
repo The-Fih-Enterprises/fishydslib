@@ -907,9 +907,10 @@ int main(void) {
     run_sweep("json user parse", scenario_user_parse, (size_t)10);
     run_sweep("json mutable writer", scenario_json_mut_writer, (size_t)2);
     run_sweep("json immutable writer", scenario_json_value_writer, (size_t)2);
-    run_sweep("json user serialize", scenario_user_serialize, (size_t)2);
+    /* Zero-copy buffer adoption in dc_json_write_mut_doc_to_string reduced allocations by 1. */
+    run_sweep("json user serialize", scenario_user_serialize, (size_t)1);
     run_sweep("http add header", scenario_http_add_header, (size_t)3);
-    run_sweep("http error parse", scenario_http_error_parse, (size_t)4);
+    run_sweep("http error parse", scenario_http_error_parse, (size_t)3);
     run_sweep("client payload add upload", scenario_payload_add_upload,
               (size_t)3);
 

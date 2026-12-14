@@ -5,6 +5,7 @@
 
 #include "dc_gateway.h"
 #include "core/dc_alloc.h"
+#include "core/dc_arena.h"
 #include "core/dc_platform.h"
 #include "core/dc_vec.h"
 #include "http/dc_http_compliance.h"
@@ -16,10 +17,15 @@
 #include <string.h>
 #include <time.h>
 #include <zlib.h>
+#if defined(DC_HAS_ZSTD)
+#include <zstd.h>
+#endif
 
 #define DC_GATEWAY_API_VERSION 10
 #define DC_GATEWAY_ENCODING "json"
-#define DC_GATEWAY_COMPRESS_QUERY "compress=zlib-stream"
+#define DC_GATEWAY_COMPRESS_ZLIB_QUERY "compress=zlib-stream"
+#define DC_GATEWAY_COMPRESS_ZSTD_QUERY "compress=zstd-stream"
+#define DC_GATEWAY_MAX_DECOMPRESSED_BYTES ((size_t)(32u * 1024u * 1024u))
 #define DC_GATEWAY_SEND_LIMIT 120u
 #define DC_GATEWAY_SEND_WINDOW_MS 60000u
 #define DC_GATEWAY_IDENTIFY_INTERVAL_MS 5000u
@@ -54,6 +60,7 @@ struct dc_gateway_client {
     uint32_t connect_timeout_ms;
     int enable_compression;
     int enable_payload_compression;
+    dc_gateway_compress_mode_t compress_mode;
     dc_gateway_state_t state;
 
     struct lws_context* context;
@@ -96,6 +103,11 @@ struct dc_gateway_client {
     size_t tx_buf_cap;
     z_stream zstrm;
     int zinit;
+#if defined(DC_HAS_ZSTD)
+    ZSTD_DStream* zstd_dstream;
+#endif
+    dc_arena_t parse_arena;
+    int parse_arena_inited;
 
     dc_status_t last_error;
 };
@@ -175,6 +187,11 @@ static void dc_gateway_schedule_reconnect(dc_gateway_client_t* client) {
     if (client->zinit) {
         inflateReset(&client->zstrm);
     }
+#if defined(DC_HAS_ZSTD)
+    if (client->zstd_dstream) {
+        (void)ZSTD_DCtx_reset(client->zstd_dstream, ZSTD_reset_session_only);
+    }
+#endif
 }
 
 static int dc_gateway_get_close_code(struct lws* wsi) {
@@ -617,8 +634,10 @@ static dc_status_t dc_gateway_build_url(dc_gateway_client_t* client, const char*
     if (st == DC_ERROR_INVALID_PARAM) return st;
 
     if (dc_gateway_url_has_param(base, "compress")) {
-        if (!client->enable_compression) return DC_ERROR_INVALID_PARAM;
-        dc_status_t cst = dc_gateway_url_param_equals(base, "compress", "zlib-stream");
+        if (client->compress_mode == DC_GATEWAY_COMPRESS_NONE) return DC_ERROR_INVALID_PARAM;
+        const char* expected_compress =
+            (client->compress_mode == DC_GATEWAY_COMPRESS_ZSTD_STREAM) ? "zstd-stream" : "zlib-stream";
+        dc_status_t cst = dc_gateway_url_param_equals(base, "compress", expected_compress);
         if (cst == DC_ERROR_INVALID_PARAM) return cst;
     }
 
@@ -653,13 +672,16 @@ static dc_status_t dc_gateway_build_url(dc_gateway_client_t* client, const char*
         }
         has_q = 1;
     }
-    if (client->enable_compression && !dc_gateway_url_has_param(base, "compress")) {
+    if (client->compress_mode != DC_GATEWAY_COMPRESS_NONE && !dc_gateway_url_has_param(base, "compress")) {
         st = dc_string_append_cstr(&tmp, has_q ? "&" : "?");
         if (st != DC_OK) {
             dc_string_free(&tmp);
             return st;
         }
-        st = dc_string_append_cstr(&tmp, DC_GATEWAY_COMPRESS_QUERY);
+        const char* query = (client->compress_mode == DC_GATEWAY_COMPRESS_ZSTD_STREAM)
+                                ? DC_GATEWAY_COMPRESS_ZSTD_QUERY
+                                : DC_GATEWAY_COMPRESS_ZLIB_QUERY;
+        st = dc_string_append_cstr(&tmp, query);
         if (st != DC_OK) {
             dc_string_free(&tmp);
             return st;
@@ -700,13 +722,21 @@ static dc_status_t dc_gateway_handle_payload(dc_gateway_client_t* client, const 
     if (!client || !data) return DC_ERROR_NULL_POINTER;
 
     dc_json_doc_t doc;
-    dc_status_t st = dc_json_parse_buffer(data, len, &doc);
+    dc_status_t st;
+    int used_arena = 0;
+    if (client->parse_arena_inited) {
+        dc_arena_reset(&client->parse_arena);
+        st = dc_json_parse_arena(data, len, &client->parse_arena, &doc);
+        used_arena = 1;
+    } else {
+        st = dc_json_parse_buffer(data, len, &doc);
+    }
     if (st != DC_OK) return st;
 
     yyjson_val* root = doc.root;
     int64_t op = 0;
     if (dc_json_get_int64(root, "op", &op) != DC_OK) {
-        dc_json_doc_free(&doc);
+        if (!used_arena) dc_json_doc_free(&doc);
         return DC_ERROR_INVALID_FORMAT;
     }
 
@@ -835,7 +865,7 @@ static dc_status_t dc_gateway_handle_payload(dc_gateway_client_t* client, const 
             break;
     }
 
-    dc_json_doc_free(&doc);
+    if (!used_arena) dc_json_doc_free(&doc);
     return DC_OK;
 }
 
@@ -854,7 +884,7 @@ static dc_status_t dc_gateway_inflate(dc_gateway_client_t* client, dc_string_t* 
     zs->avail_in = (uInt)client->compressed_buf.length;
 
     dc_string_clear(out);
-    unsigned char tmp[4096];
+    unsigned char tmp[8192];
     int ret = Z_OK;
     while (zs->avail_in > 0 && ret != Z_STREAM_END) {
         zs->next_out = tmp;
@@ -865,6 +895,9 @@ static dc_status_t dc_gateway_inflate(dc_gateway_client_t* client, dc_string_t* 
         }
         size_t produced = sizeof(tmp) - zs->avail_out;
         if (produced > 0) {
+            if (dc_string_length(out) + produced > DC_GATEWAY_MAX_DECOMPRESSED_BYTES) {
+                return DC_ERROR_BUFFER_TOO_SMALL;
+            }
             dc_status_t st = dc_string_append_buffer(out, (const char*)tmp, produced);
             if (st != DC_OK) return st;
         }
@@ -872,9 +905,37 @@ static dc_status_t dc_gateway_inflate(dc_gateway_client_t* client, dc_string_t* 
     return DC_OK;
 }
 
+#if defined(DC_HAS_ZSTD)
+static dc_status_t dc_gateway_zstd_decompress(dc_gateway_client_t* client,
+                                              const char* data, size_t len,
+                                              dc_string_t* out) {
+    if (!client || !out) return DC_ERROR_NULL_POINTER;
+    if (!client->zstd_dstream) return DC_ERROR_INVALID_STATE;
+
+    ZSTD_inBuffer input = { data, len, 0 };
+    unsigned char tmp[16384];
+    while (input.pos < input.size) {
+        ZSTD_outBuffer output = { tmp, sizeof(tmp), 0 };
+        size_t ret = ZSTD_decompressStream(client->zstd_dstream, &output, &input);
+        if (ZSTD_isError(ret)) {
+            return DC_ERROR_INVALID_FORMAT;
+        }
+        if (output.pos > 0) {
+            if (dc_string_length(out) + output.pos > DC_GATEWAY_MAX_DECOMPRESSED_BYTES) {
+                return DC_ERROR_BUFFER_TOO_SMALL;
+            }
+            dc_status_t st = dc_string_append_buffer(out, (const char*)tmp, output.pos);
+            if (st != DC_OK) return st;
+        }
+    }
+    return DC_OK;
+}
+#endif
+
 static int dc_gateway_lws_callback(struct lws* wsi, enum lws_callback_reasons reason,
                                    void* user, void* in, size_t len) {
     (void)user;
+    if (!wsi) return 0;
     dc_gateway_client_t* client = (dc_gateway_client_t*)lws_wsi_user(wsi);
     if (!client) return 0;
 
@@ -887,7 +948,26 @@ static int dc_gateway_lws_callback(struct lws* wsi, enum lws_callback_reasons re
             break;
         case LWS_CALLBACK_CLIENT_RECEIVE: {
             const char* data = (const char*)in;
-            if (client->enable_compression) {
+            if (client->compress_mode == DC_GATEWAY_COMPRESS_ZSTD_STREAM) {
+#if defined(DC_HAS_ZSTD)
+                dc_status_t st = dc_gateway_zstd_decompress(client, data, len, &client->rx_buf);
+                if (st != DC_OK) {
+                    client->last_error = st;
+                    dc_string_clear(&client->rx_buf);
+                    break;
+                }
+                if (!lws_is_final_fragment(wsi)) {
+                    break;
+                }
+                if (client->rx_buf.length > 0) {
+                    st = dc_gateway_handle_payload(client, client->rx_buf.data, client->rx_buf.length);
+                    if (st != DC_OK) client->last_error = st;
+                }
+                dc_string_clear(&client->rx_buf);
+#else
+                client->last_error = DC_ERROR_NOT_IMPLEMENTED;
+#endif
+            } else if (client->compress_mode == DC_GATEWAY_COMPRESS_ZLIB_STREAM) {
                 dc_status_t st = dc_string_append_buffer(&client->compressed_buf, data, len);
                 if (st != DC_OK) {
                     client->last_error = st;
@@ -1073,9 +1153,18 @@ dc_status_t dc_gateway_client_create(const dc_gateway_config_t* config, dc_gatew
         (config->large_threshold < 50 || config->large_threshold > 250)) {
         return DC_ERROR_INVALID_PARAM;
     }
-    if (config->enable_compression && config->enable_payload_compression) {
+    dc_gateway_compress_mode_t mode = config->compress_mode;
+    if (mode == DC_GATEWAY_COMPRESS_NONE && config->enable_compression) {
+        mode = DC_GATEWAY_COMPRESS_ZLIB_STREAM;
+    }
+    if (mode != DC_GATEWAY_COMPRESS_NONE && config->enable_payload_compression) {
         return DC_ERROR_INVALID_PARAM;
     }
+#if !defined(DC_HAS_ZSTD)
+    if (mode == DC_GATEWAY_COMPRESS_ZSTD_STREAM) {
+        return DC_ERROR_NOT_IMPLEMENTED;
+    }
+#endif
     if (config->user_agent && config->user_agent[0] != '\0') {
         if (!dc_http_user_agent_is_valid(config->user_agent)) {
             return DC_ERROR_INVALID_PARAM;
@@ -1117,7 +1206,8 @@ dc_status_t dc_gateway_client_create(const dc_gateway_config_t* config, dc_gatew
     c->user_data = config->user_data;
     c->heartbeat_timeout_ms = config->heartbeat_timeout_ms;
     c->connect_timeout_ms = config->connect_timeout_ms;
-    c->enable_compression = config->enable_compression ? 1 : 0;
+    c->enable_compression = (mode != DC_GATEWAY_COMPRESS_NONE) ? 1 : 0;
+    c->compress_mode = mode;
     c->enable_payload_compression = config->enable_payload_compression ? 1 : 0;
     c->state = DC_GATEWAY_DISCONNECTED;
 
@@ -1151,7 +1241,11 @@ dc_status_t dc_gateway_client_create(const dc_gateway_config_t* config, dc_gatew
         return st;
     }
 
-    if (c->enable_compression) {
+    if (dc_arena_init(&c->parse_arena, DC_ARENA_DEFAULT_BLOCK_SIZE) == DC_OK) {
+        c->parse_arena_inited = 1;
+    }
+
+    if (c->compress_mode == DC_GATEWAY_COMPRESS_ZLIB_STREAM) {
         memset(&c->zstrm, 0, sizeof(c->zstrm));
         int zret = inflateInit(&c->zstrm);
         if (zret != Z_OK) {
@@ -1160,6 +1254,15 @@ dc_status_t dc_gateway_client_create(const dc_gateway_config_t* config, dc_gatew
         }
         c->zinit = 1;
     }
+#if defined(DC_HAS_ZSTD)
+    else if (c->compress_mode == DC_GATEWAY_COMPRESS_ZSTD_STREAM) {
+        c->zstd_dstream = ZSTD_createDStream();
+        if (!c->zstd_dstream) {
+            dc_gateway_client_free(c);
+            return DC_ERROR_OUT_OF_MEMORY;
+        }
+    }
+#endif
 
     *client = c;
     return DC_OK;
@@ -1178,6 +1281,16 @@ void dc_gateway_client_free(dc_gateway_client_t* client) {
     if (client->zinit) {
         inflateEnd(&client->zstrm);
         client->zinit = 0;
+    }
+#if defined(DC_HAS_ZSTD)
+    if (client->zstd_dstream) {
+        ZSTD_freeDStream(client->zstd_dstream);
+        client->zstd_dstream = NULL;
+    }
+#endif
+    if (client->parse_arena_inited) {
+        dc_arena_free(&client->parse_arena);
+        client->parse_arena_inited = 0;
     }
     dc_gateway_outbox_clear(client);
     dc_vec_free(&client->outbox);
@@ -1214,7 +1327,14 @@ dc_status_t dc_gateway_client_connect(dc_gateway_client_t* client, const char* g
         client->should_resume = 0;
     }
 
-    dc_status_t st = dc_gateway_context_ensure(client);
+    dc_string_t validated_url;
+    dc_status_t st = dc_string_init(&validated_url);
+    if (st != DC_OK) return st;
+    st = dc_gateway_build_url(client, gateway_url, &validated_url);
+    dc_string_free(&validated_url);
+    if (st != DC_OK) return st;
+
+    st = dc_gateway_context_ensure(client);
     if (st != DC_OK) return st;
 
     return dc_gateway_connect_url(client, gateway_url);

@@ -37,6 +37,35 @@ static const yyjson_alc* dc_yyjson_dc_allocator(void) {
     return &alc;
 }
 
+static void* dc_yyjson_arena_malloc(void* ctx, size_t size) {
+    return dc_arena_alloc((dc_arena_t*)ctx, size);
+}
+
+static void* dc_yyjson_arena_realloc(void* ctx, void* ptr, size_t old_size, size_t size) {
+    if (!ptr) return dc_arena_alloc((dc_arena_t*)ctx, size);
+    if (size <= old_size) return ptr;
+    void* next = dc_arena_alloc((dc_arena_t*)ctx, size);
+    if (!next) return NULL;
+    if (old_size > 0) {
+        memcpy(next, ptr, old_size);
+    }
+    return next;
+}
+
+static void dc_yyjson_arena_free(void* ctx, void* ptr) {
+    (void)ctx;
+    (void)ptr;
+}
+
+static yyjson_alc dc_yyjson_make_arena_alc(dc_arena_t* arena) {
+    yyjson_alc alc;
+    alc.malloc = dc_yyjson_arena_malloc;
+    alc.realloc = dc_yyjson_arena_realloc;
+    alc.free = dc_yyjson_arena_free;
+    alc.ctx = arena;
+    return alc;
+}
+
 static dc_status_t dc_json_write_error_status(const yyjson_write_err* err) {
     if (err && err->code == YYJSON_WRITE_ERROR_MEMORY_ALLOCATION) {
         return DC_ERROR_OUT_OF_MEMORY;
@@ -59,19 +88,11 @@ static dc_status_t dc_json_get_sint_checked(yyjson_val* val, int64_t* out) {
     return DC_ERROR_INVALID_FORMAT;
 }
 
-static dc_status_t dc_parse_u64_strict(const char* str, uint64_t* out) {
-    if (!str || !out) return DC_ERROR_NULL_POINTER;
-    if (*str == '\0') return DC_ERROR_PARSE_ERROR;
-    uint64_t value = 0;
-    const char* p = str;
-    while (*p) {
-        if (*p < '0' || *p > '9') return DC_ERROR_PARSE_ERROR;
-        uint64_t digit = (uint64_t)(*p - '0');
-        if (value > (UINT64_MAX - digit) / 10ULL) return DC_ERROR_PARSE_ERROR;
-        value = value * 10ULL + digit;
-        p++;
-    }
-    *out = value;
+static dc_status_t dc_parse_u64_strict_buf(const char* str, size_t len, uint64_t* out) {
+    dc_snowflake_t val = 0;
+    dc_status_t st = dc_snowflake_from_buffer(str, len, &val);
+    if (st != DC_OK) return st;
+    *out = (uint64_t)val;
     return DC_OK;
 }
 
@@ -126,6 +147,53 @@ dc_status_t dc_json_parse_buffer_relaxed(const char* json_data, size_t json_len,
                                  doc);
 }
 
+dc_status_t dc_json_parse_arena(const char* json_data, size_t json_len,
+                                dc_arena_t* arena, dc_json_doc_t* doc) {
+    if (!json_data || !arena || !doc) return DC_ERROR_NULL_POINTER;
+    doc->doc = NULL;
+    doc->root = NULL;
+    if (json_len == 0) return DC_ERROR_INVALID_PARAM;
+
+    yyjson_alc alc = dc_yyjson_make_arena_alc(arena);
+    yyjson_read_err err;
+    doc->doc = yyjson_read_opts((char*)(uintptr_t)(const void*)json_data,
+                                json_len, YYJSON_READ_NOFLAG, &alc, &err);
+    if (!doc->doc) {
+        return (err.code == YYJSON_READ_ERROR_MEMORY_ALLOCATION)
+                   ? DC_ERROR_OUT_OF_MEMORY
+                   : DC_ERROR_JSON;
+    }
+    doc->root = yyjson_doc_get_root(doc->doc);
+    if (!doc->root) {
+        doc->doc = NULL;
+        return DC_ERROR_JSON;
+    }
+    return DC_OK;
+}
+
+dc_status_t dc_json_parse_insitu_arena(char* json_data, size_t json_len,
+                                       dc_arena_t* arena, dc_json_doc_t* doc) {
+    if (!json_data || !arena || !doc) return DC_ERROR_NULL_POINTER;
+    doc->doc = NULL;
+    doc->root = NULL;
+    if (json_len == 0) return DC_ERROR_INVALID_PARAM;
+
+    yyjson_alc alc = dc_yyjson_make_arena_alc(arena);
+    yyjson_read_err err;
+    doc->doc = yyjson_read_opts(json_data, json_len, YYJSON_READ_INSITU, &alc, &err);
+    if (!doc->doc) {
+        return (err.code == YYJSON_READ_ERROR_MEMORY_ALLOCATION)
+                   ? DC_ERROR_OUT_OF_MEMORY
+                   : DC_ERROR_JSON;
+    }
+    doc->root = yyjson_doc_get_root(doc->doc);
+    if (!doc->root) {
+        doc->doc = NULL;
+        return DC_ERROR_JSON;
+    }
+    return DC_OK;
+}
+
 void dc_json_doc_free(dc_json_doc_t* doc) {
     if (!doc) return;
     if (doc->doc) {
@@ -153,6 +221,25 @@ dc_status_t dc_json_mut_doc_create(dc_json_mut_doc_t* doc) {
     return DC_OK;
 }
 
+dc_status_t dc_json_mut_doc_create_arena(dc_arena_t* arena, dc_json_mut_doc_t* doc) {
+    if (!arena || !doc) return DC_ERROR_NULL_POINTER;
+    doc->doc = NULL;
+    doc->root = NULL;
+
+    yyjson_alc alc = dc_yyjson_make_arena_alc(arena);
+    doc->doc = yyjson_mut_doc_new(&alc);
+    if (!doc->doc) return DC_ERROR_OUT_OF_MEMORY;
+
+    doc->root = yyjson_mut_obj(doc->doc);
+    if (!doc->root) {
+        doc->doc = NULL;
+        return DC_ERROR_OUT_OF_MEMORY;
+    }
+
+    yyjson_mut_doc_set_root(doc->doc, doc->root);
+    return DC_OK;
+}
+
 void dc_json_mut_doc_free(dc_json_mut_doc_t* doc) {
     if (!doc) return;
     if (doc->doc) {
@@ -160,6 +247,22 @@ void dc_json_mut_doc_free(dc_json_mut_doc_t* doc) {
         doc->doc = NULL;
     }
     doc->root = NULL;
+}
+
+static dc_status_t dc_json_adopt_buffer(char* json, size_t json_len, dc_string_t* result) {
+    /* Fast ownership transfer: avoids second allocation + memcpy when result buffer is smaller or empty. */
+    if (result->capacity > json_len && result->data) {
+        memcpy(result->data, json, json_len);
+        result->data[json_len] = '\0';
+        result->length = json_len;
+        dc_free(json);
+        return DC_OK;
+    }
+    dc_string_free(result);
+    result->data = json;
+    result->length = json_len;
+    result->capacity = json_len + 1u;
+    return DC_OK;
 }
 
 dc_status_t dc_json_write_mut_doc_to_string(const yyjson_mut_doc* doc, uint32_t flags, dc_string_t* result) {
@@ -171,9 +274,7 @@ dc_status_t dc_json_write_mut_doc_to_string(const yyjson_mut_doc* doc, uint32_t 
                                        dc_yyjson_dc_allocator(), &json_len, &err);
     if (!json) return dc_json_write_error_status(&err);
 
-    dc_status_t st = dc_string_set_buffer(result, json, json_len);
-    dc_free(json);
-    return st;
+    return dc_json_adopt_buffer(json, json_len, result);
 }
 
 dc_status_t dc_json_write_value_to_string(const yyjson_val* val, uint32_t flags, dc_string_t* result) {
@@ -185,15 +286,35 @@ dc_status_t dc_json_write_value_to_string(const yyjson_val* val, uint32_t flags,
                                        dc_yyjson_dc_allocator(), &json_len, &err);
     if (!json) return dc_json_write_error_status(&err);
 
-    dc_status_t st = dc_string_set_buffer(result, json, json_len);
-    dc_free(json);
-    return st;
+    return dc_json_adopt_buffer(json, json_len, result);
 }
 
 dc_status_t dc_json_mut_doc_serialize(const dc_json_mut_doc_t* doc, dc_string_t* result) {
     if (!doc || !result) return DC_ERROR_NULL_POINTER;
     if (!doc->doc || !doc->root) return DC_ERROR_INVALID_PARAM;
     return dc_json_write_mut_doc_to_string(doc->doc, YYJSON_WRITE_PRETTY, result);
+}
+
+dc_status_t dc_json_mut_doc_serialize_compact(const dc_json_mut_doc_t* doc, dc_string_t* result) {
+    if (!doc || !result) return DC_ERROR_NULL_POINTER;
+    if (!doc->doc || !doc->root) return DC_ERROR_INVALID_PARAM;
+    return dc_json_write_mut_doc_to_string(doc->doc, YYJSON_WRITE_NOFLAG, result);
+}
+
+dc_status_t dc_json_mut_doc_serialize_arena(const dc_json_mut_doc_t* doc,
+                                            dc_arena_t* arena, dc_slice_t* out) {
+    if (!doc || !arena || !out) return DC_ERROR_NULL_POINTER;
+    if (!doc->doc || !doc->root) return DC_ERROR_INVALID_PARAM;
+
+    yyjson_alc alc = dc_yyjson_make_arena_alc(arena);
+    size_t json_len = 0;
+    yyjson_write_err err = { 0 };
+    char* json = yyjson_mut_write_opts(doc->doc, YYJSON_WRITE_NOFLAG, &alc, &json_len, &err);
+    if (!json) return dc_json_write_error_status(&err);
+
+    out->data = json;
+    out->len = json_len;
+    return DC_OK;
 }
 
 /* Value access helpers */
@@ -207,6 +328,21 @@ dc_status_t dc_json_get_string(yyjson_val* val, const char* key, const char** re
     
     *result = yyjson_get_str(field);
     if (!*result) return DC_ERROR_INVALID_FORMAT;
+    return DC_OK;
+}
+
+dc_status_t dc_json_get_slice(yyjson_val* val, const char* key, dc_slice_t* result) {
+    if (!val || !key || !result) return DC_ERROR_NULL_POINTER;
+    if (!yyjson_is_obj(val)) return DC_ERROR_INVALID_FORMAT;
+
+    yyjson_val* field = yyjson_obj_get(val, key);
+    if (!field) return DC_ERROR_NOT_FOUND;
+    if (!yyjson_is_str(field)) return DC_ERROR_INVALID_FORMAT;
+
+    const char* s = yyjson_get_str(field);
+    if (!s) return DC_ERROR_INVALID_FORMAT;
+    result->data = s;
+    result->len = yyjson_get_len(field);
     return DC_OK;
 }
 
@@ -583,7 +719,7 @@ dc_status_t dc_json_get_snowflake(yyjson_val* val, const char* key, uint64_t* re
     if (!str) return DC_ERROR_INVALID_FORMAT;
     
     dc_snowflake_t snowflake;
-    dc_status_t st = dc_snowflake_from_string(str, &snowflake);
+    dc_status_t st = dc_snowflake_from_buffer(str, yyjson_get_len(field), &snowflake);
     if (st != DC_OK) return st;
     
     *result = snowflake;
@@ -605,7 +741,7 @@ dc_status_t dc_json_get_snowflake_opt(yyjson_val* val, const char* key, uint64_t
     if (!str) return DC_ERROR_INVALID_FORMAT;
     
     dc_snowflake_t snowflake;
-    dc_status_t st = dc_snowflake_from_string(str, &snowflake);
+    dc_status_t st = dc_snowflake_from_buffer(str, yyjson_get_len(field), &snowflake);
     if (st != DC_OK) return st;
     
     *result = snowflake;
@@ -629,7 +765,7 @@ dc_status_t dc_json_get_snowflake_optional(yyjson_val* val, const char* key, dc_
     if (!str) return DC_ERROR_INVALID_FORMAT;
 
     dc_snowflake_t snowflake;
-    dc_status_t st = dc_snowflake_from_string(str, &snowflake);
+    dc_status_t st = dc_snowflake_from_buffer(str, yyjson_get_len(field), &snowflake);
     if (st != DC_OK) return st;
 
     out->is_set = 1;
@@ -654,7 +790,7 @@ dc_status_t dc_json_get_snowflake_nullable(yyjson_val* val, const char* key, dc_
     if (!str) return DC_ERROR_INVALID_FORMAT;
 
     dc_snowflake_t snowflake;
-    dc_status_t st = dc_snowflake_from_string(str, &snowflake);
+    dc_status_t st = dc_snowflake_from_buffer(str, yyjson_get_len(field), &snowflake);
     if (st != DC_OK) return st;
 
     out->is_null = 0;
@@ -673,7 +809,7 @@ dc_status_t dc_json_get_permission(yyjson_val* val, const char* key, uint64_t* r
 
     const char* str = yyjson_get_str(field);
     if (!str) return DC_ERROR_INVALID_FORMAT;
-    return dc_parse_u64_strict(str, result);
+    return dc_parse_u64_strict_buf(str, yyjson_get_len(field), result);
 }
 
 dc_status_t dc_json_get_permission_opt(yyjson_val* val, const char* key, uint64_t* result, uint64_t default_val) {
@@ -689,7 +825,7 @@ dc_status_t dc_json_get_permission_opt(yyjson_val* val, const char* key, uint64_
 
     const char* str = yyjson_get_str(field);
     if (!str) return DC_ERROR_INVALID_FORMAT;
-    return dc_parse_u64_strict(str, result);
+    return dc_parse_u64_strict_buf(str, yyjson_get_len(field), result);
 }
 
 /* Mutable value builders */

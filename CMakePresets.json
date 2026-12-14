@@ -1,0 +1,97 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 23,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "llvm-base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "FISHYDS_C_COMPILER": "clang",
+        "FISHYDS_USE_LLD": "ON",
+        "FISHYDS_ENABLE_TESTS": "ON"
+      }
+    },
+    {
+      "name": "llvm-debug",
+      "displayName": "LLVM Clang (Debug)",
+      "inherits": "llvm-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "llvm-release",
+      "displayName": "LLVM Clang (Release + ThinLTO)",
+      "inherits": "llvm-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "FISHYDS_ENABLE_LTO": "ON"
+      }
+    },
+    {
+      "name": "llvm-asan",
+      "displayName": "LLVM Clang (Debug + ASan/UBSan)",
+      "inherits": "llvm-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "FISHYDS_ENABLE_SANITIZERS": "ON"
+      }
+    },
+    {
+      "name": "llvm-win-vcpkg-debug",
+      "displayName": "Windows LLVM Clang + vcpkg (Debug)",
+      "inherits": "llvm-debug",
+      "cacheVariables": {
+        "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake"
+      }
+    },
+    {
+      "name": "llvm-win-vcpkg-release",
+      "displayName": "Windows LLVM Clang + vcpkg (Release + ThinLTO)",
+      "inherits": "llvm-release",
+      "cacheVariables": {
+        "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "llvm-debug", "configurePreset": "llvm-debug" },
+    { "name": "llvm-release", "configurePreset": "llvm-release" },
+    { "name": "llvm-asan", "configurePreset": "llvm-asan" },
+    { "name": "llvm-win-vcpkg-debug", "configurePreset": "llvm-win-vcpkg-debug" },
+    { "name": "llvm-win-vcpkg-release", "configurePreset": "llvm-win-vcpkg-release" }
+  ],
+  "testPresets": [
+    {
+      "name": "llvm-debug",
+      "configurePreset": "llvm-debug",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "llvm-release",
+      "configurePreset": "llvm-release",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "llvm-asan",
+      "configurePreset": "llvm-asan",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "llvm-win-vcpkg-debug",
+      "configurePreset": "llvm-win-vcpkg-debug",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "llvm-win-vcpkg-release",
+      "configurePreset": "llvm-win-vcpkg-release",
+      "output": { "outputOnFailure": true }
+    }
+  ]
+}

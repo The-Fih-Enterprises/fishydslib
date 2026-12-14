@@ -331,18 +331,16 @@ static size_t dc_http_header_cb(char* buffer, size_t size, size_t nitems, void* 
     memcpy(name_ptr, buffer, name_len);
     name_ptr[name_len] = '\0';
 
-    dc_string_t value_str;
-    if (dc_string_init_from_buffer(&value_str, value_start, value_len) != DC_OK) {
-        if (name_ptr != name_buf) dc_free(name_ptr);
-        return 0;
-    }
     dc_http_header_t header;
-    if (dc_http_header_init(&header, name_ptr, dc_string_cstr(&value_str)) != DC_OK) {
-        dc_string_free(&value_str);
+    if (dc_string_init_from_buffer(&header.name, buffer, name_len) != DC_OK) {
         if (name_ptr != name_buf) dc_free(name_ptr);
         return 0;
     }
-    dc_string_free(&value_str);
+    if (dc_string_init_from_buffer(&header.value, value_start, value_len) != DC_OK) {
+        dc_string_free(&header.name);
+        if (name_ptr != name_buf) dc_free(name_ptr);
+        return 0;
+    }
     if (name_ptr != name_buf) dc_free(name_ptr);
     if (dc_vec_push(&response->headers, &header) != DC_OK) {
         dc_http_header_free(&header);
@@ -378,6 +376,8 @@ dc_status_t dc_http_client_execute(dc_http_client_t* client,
     curl_easy_reset(client->curl);
     curl_easy_setopt(client->curl, CURLOPT_URL, dc_string_cstr(&request->url));
     curl_easy_setopt(client->curl, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_2TLS);
+    curl_easy_setopt(client->curl, CURLOPT_TCP_KEEPALIVE, 1L);
+    curl_easy_setopt(client->curl, CURLOPT_ACCEPT_ENCODING, "");
     curl_easy_setopt(client->curl, CURLOPT_SSL_VERIFYPEER, 1L);
     curl_easy_setopt(client->curl, CURLOPT_SSL_VERIFYHOST, 2L);
     curl_easy_setopt(client->curl, CURLOPT_WRITEFUNCTION, dc_http_write_cb);

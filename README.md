@@ -45,44 +45,38 @@ The top-level build is driven by CMake and exposes a compiler-selection cache va
 
 | Cache Variable | Type | Default | Description |
 |---|---|---:|---|
-| `FISHYDS_C_COMPILER` | `STRING` | `auto` | Preferred compiler alias or executable path. |
+| `FISHYDS_C_COMPILER` | `STRING` | `clang` | Preferred compiler alias or executable path (LLVM `clang` default). |
+| `FISHYDS_USE_LLD` | `BOOL` | `ON` | Use LLVM `lld` linker when available. |
+| `FISHYDS_ENABLE_LTO` | `BOOL` | `OFF` | Enable LLVM ThinLTO (`-flto=thin`) for optimized builds. |
 
 Recognized compiler aliases:
 
 | Alias | Meaning |
 |---|---|
-| `auto` | Leave compiler selection to the environment/CMake defaults. |
-| `clang` | Use `clang` if discovered. |
+| `clang` | Use LLVM `clang` (default). |
+| `clang-cl` | Use LLVM `clang-cl` (MSVC-compatible driver). |
+| `auto` | Auto-select first available compiler (preferring LLVM `clang`). |
 | `gcc` | Use `gcc` if discovered. |
 | `cc` | Use `cc` if discovered. |
-| `zig-cc` | Use `zig cc`. |
-| `clang-cl` | Use `clang-cl` if discovered. |
 | `cl` | Use MSVC `cl` if discovered. |
 
-During configure, the build prints the discovered compiler aliases and the final selected compiler frontend. Warning, hardening, and sanitizer flags are probed before use, so unsupported flags are skipped instead of being forced onto unrelated toolchains.
+During configure, the build prints the discovered compiler aliases and the final selected compiler frontend. When LLVM is active, CMake automatically wires `llvm-ar`, `llvm-ranlib`, and `lld`. Warning, hardening, and sanitizer flags are probed before use, so unsupported flags are skipped instead of being forced onto unrelated toolchains.
 
-A minimal configure/build sequence is:
+A minimal configure/build sequence using CMake Presets:
 
 ```bash
-cmake -S . -B build
-cmake --build build
+cmake --preset llvm-debug
+cmake --build --preset llvm-debug
+ctest --preset llvm-debug
 ```
 
 Compiler selection examples:
 
 ```bash
-cmake -S . -B build-clang -DFISHYDS_C_COMPILER=clang
-cmake -S . -B build-gcc -DFISHYDS_C_COMPILER=gcc
-cmake -S . -B build-zig -DFISHYDS_C_COMPILER=zig-cc
-cmake -S . -B build-custom -DFISHYDS_C_COMPILER=/full/path/to/compiler
-```
-
-Native CMake compiler variables remain valid. For Zig, the equivalent explicit form is:
-
-```bash
-cmake -S . -B build-zig \
-  -DCMAKE_C_COMPILER=zig \
-  -DCMAKE_C_COMPILER_ARG1=cc
+cmake -S . -B build-clang -G Ninja -DFISHYDS_C_COMPILER=clang
+cmake -S . -B build-clang-cl -G Ninja -DFISHYDS_C_COMPILER=clang-cl
+cmake -S . -B build-gcc -G Ninja -DFISHYDS_C_COMPILER=gcc
+cmake -S . -B build-custom -G Ninja -DFISHYDS_C_COMPILER=/full/path/to/compiler
 ```
 
 ## Dependency Resolution
@@ -167,25 +161,23 @@ The primary development and compatibility target remains Linux/POSIX. Compiler a
 
 ### Windows
 
-Windows support is validated with a single-config generator and `zig cc`.
+Windows support uses LLVM (`clang` + `lld` + `llvm-ar`) with Ninja and the bundled `vcpkg.json` manifest (from a Visual Studio x64 Developer shell so Windows SDK and MSVC CRT headers/libraries are on `INCLUDE`/`LIB`).
 
 Validated configure/build/test sequence:
 
 ```powershell
-Remove-Item -Recurse -Force build-zig-win -ErrorAction SilentlyContinue
-cmake -S . -B build-zig-win -G Ninja `
-  -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT\scripts\buildsystems\vcpkg.cmake" `
-  -DFISHYDS_C_COMPILER=zig-cc
-cmake --build build-zig-win
-ctest --test-dir build-zig-win --output-on-failure
+$env:VCPKG_ROOT = "C:\Program Files\Microsoft Visual Studio\18\Community\VC\vcpkg"
+cmake --preset llvm-win-vcpkg-debug
+cmake --build --preset llvm-win-vcpkg-debug
+ctest --preset llvm-win-vcpkg-debug
 ```
 
 Windows-specific build rules currently enforced by the repository:
 
 | Rule | Rationale |
 |---|---|
-| `zig-cc` with the Visual Studio generator is rejected | MSBuild takes ownership of the link/archive flow and does not cooperate with the intended Zig toolchain path. |
-| `zig-cc` configures `CMAKE_AR` / `CMAKE_RANLIB` through Zig subcommands | Static archive creation must remain within the Zig/LLVM toolchain when Zig is the selected C compiler. |
+| GNU-driver `clang` with the Visual Studio generator is rejected | Use `-G Ninja` (recommended) or `-DFISHYDS_C_COMPILER=clang-cl` so LLVM drives compile, archive, and link cleanly. |
+| LLVM auto-configures `llvm-ar`, `llvm-ranlib`, and `lld` | Keeps archive and link steps inside the LLVM toolchain without relying on Zig. |
 | CTest receives `vcpkg_installed/<triplet>/bin` and `debug/bin` on `PATH` | Test executables on Windows may depend on runtime DLLs supplied by vcpkg packages. |
 
 Additional Windows notes:
@@ -251,14 +243,37 @@ find_package(fishydslib CONFIG REQUIRED)
 target_link_libraries(example PRIVATE fishydslib::discordc)
 ```
 
-## Documentation
+## Lean 4 Formal Verification & FFI (`lean/`)
+
+The `lean/` workspace contains Lean 4 formal specifications, mechanically checked proofs (zero `sorry`s), and C FFI differential verification against the rewritten low-level C core (`core/`, `http/dc_ratelimit.c`, `gw/dc_gateway_fsm.c`):
+
+- `FishyDsLib/Status.lean` — `dc_status_t` round-trip and Discord HTTP status mapping theorems
+- `FishyDsLib/Snowflake.lean` — 64-bit snowflake bit-packing round-trip, injectivity, and chronological monotonicity theorems
+- `FishyDsLib/RingBuffer.lean` — Power-of-two ring buffer memory-safety and span-bounds theorems
+- `FishyDsLib/Permissions.lean` — 64-bit bitvector permission overwrite and timed-out mask proofs (`bv_decide`)
+- `FishyDsLib/RateLimit.lean` — Discord API v10 global 50 req/s cap, interaction exemption, per-route bucket blocking, and Cloudflare 10k/10m invalid-request shield proofs
+- `FishyDsLib/GatewayFsm.lean` — Discord Gateway v10 fatal close codes, session invalidation, sequence monotonicity, zombie heartbeat detection, and HELLO/RESUME proofs
+
+```bash
+cd lean
+lake build
+.lake/build/bin/fishyds_verify
+```
+
+## Documentation & API Reference Audit
 
 Repository documentation currently includes:
 
 | File | Description |
 |---|---|
 | `FishyDsLib-API-Reference.mdx` | Curated public API guide; exported headers remain authoritative |
-| `README.md` | Build, dependency, test, and installation overview |
+| `README.md` | Build, dependency, test, verification, and installation overview |
+
+To audit all public `dc_*` declarations against `FishyDsLib-API-Reference.mdx` on either Linux or Windows (requires .NET SDK):
+
+```bash
+dotnet run --project scripts/AuditApiReference
+```
 
 ## License
 

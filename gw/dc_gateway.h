@@ -37,6 +37,7 @@ typedef enum {
     DC_INTENT_GUILD_MEMBERS             = 1 << 1,
     DC_INTENT_GUILD_MODERATION          = 1 << 2,
     DC_INTENT_GUILD_EMOJIS_AND_STICKERS = 1 << 3,
+    DC_INTENT_GUILD_EXPRESSIONS         = 1 << 3,
     DC_INTENT_GUILD_INTEGRATIONS        = 1 << 4,
     DC_INTENT_GUILD_WEBHOOKS            = 1 << 5,
     DC_INTENT_GUILD_INVITES             = 1 << 6,
@@ -51,8 +52,19 @@ typedef enum {
     DC_INTENT_MESSAGE_CONTENT           = 1 << 15,
     DC_INTENT_GUILD_SCHEDULED_EVENTS    = 1 << 16,
     DC_INTENT_AUTO_MODERATION_CONFIG    = 1 << 20,
-    DC_INTENT_AUTO_MODERATION_EXECUTION = 1 << 21
+    DC_INTENT_AUTO_MODERATION_EXECUTION = 1 << 21,
+    DC_INTENT_GUILD_MESSAGE_POLLS       = 1 << 24,
+    DC_INTENT_DIRECT_MESSAGE_POLLS      = 1 << 25
 } dc_gateway_intent_t;
+
+/**
+ * @brief Gateway transport compression modes (Discord API v10)
+ */
+typedef enum {
+    DC_GATEWAY_COMPRESS_NONE = 0,        /**< Uncompressed JSON frames (or follow enable_compression) */
+    DC_GATEWAY_COMPRESS_ZLIB_STREAM = 1, /**< Legacy rolling zlib-stream transport compression */
+    DC_GATEWAY_COMPRESS_ZSTD_STREAM = 2  /**< Modern rolling zstd-stream transport compression */
+} dc_gateway_compress_mode_t;
 
 /**
  * @brief Gateway opcodes
@@ -149,8 +161,9 @@ typedef struct {
     void* user_data;                            /**< User data for callbacks */
     uint32_t heartbeat_timeout_ms;              /**< Heartbeat timeout */
     uint32_t connect_timeout_ms;                /**< Connection timeout */
-    int enable_compression;                     /**< Enable zlib-stream transport compression (JSON only) */
+    int enable_compression;                     /**< Enable transport compression (zlib-stream when compress_mode == 0) */
     int enable_payload_compression;             /**< Enable Identify payload compression (JSON only) */
+    dc_gateway_compress_mode_t compress_mode;   /**< Explicit transport compression mode (zlib-stream or zstd-stream) */
 } dc_gateway_config_t;
 
 /**

@@ -10,6 +10,8 @@
 #include <stdint.h>
 #include "core/dc_status.h"
 #include "core/dc_string.h"
+#include "core/dc_arena.h"
+#include "core/dc_slice.h"
 #include "core/dc_optional.h"
 #include "core/dc_allowed_mentions.h"
 #include "core/dc_attachments.h"
@@ -95,6 +97,28 @@ dc_status_t dc_json_parse_buffer(const char* json_data, size_t json_len, dc_json
 dc_status_t dc_json_parse_buffer_relaxed(const char* json_data, size_t json_len, dc_json_doc_t* doc);
 
 /**
+ * @brief Parse JSON from buffer using a bump arena allocator (zero malloc per doc).
+ * @param json_data JSON data buffer
+ * @param json_len Length of JSON data
+ * @param arena Arena providing yyjson backing memory (must outlive doc)
+ * @param doc Pointer to store parsed document
+ * @return DC_OK on success, error code on failure
+ */
+dc_status_t dc_json_parse_arena(const char* json_data, size_t json_len,
+                                dc_arena_t* arena, dc_json_doc_t* doc);
+
+/**
+ * @brief Parse JSON in-situ using a bump arena allocator (maximum throughput, mutates buffer).
+ * @param json_data Mutable JSON buffer padded with at least 4 trailing NUL bytes
+ * @param json_len Length of JSON data (excluding padding)
+ * @param arena Arena providing yyjson backing memory (must outlive doc)
+ * @param doc Pointer to store parsed document
+ * @return DC_OK on success, error code on failure
+ */
+dc_status_t dc_json_parse_insitu_arena(char* json_data, size_t json_len,
+                                       dc_arena_t* arena, dc_json_doc_t* doc);
+
+/**
  * @brief Free JSON document
  * @param doc Document to free
  */
@@ -110,6 +134,14 @@ void dc_json_doc_free(dc_json_doc_t* doc);
 dc_status_t dc_json_mut_doc_create(dc_json_mut_doc_t* doc);
 
 /**
+ * @brief Create mutable JSON document backed by a bump arena allocator.
+ * @param arena Arena providing yyjson backing memory (must outlive doc)
+ * @param doc Pointer to store created document
+ * @return DC_OK on success, error code on failure
+ */
+dc_status_t dc_json_mut_doc_create_arena(dc_arena_t* arena, dc_json_mut_doc_t* doc);
+
+/**
  * @brief Free mutable JSON document
  * @param doc Document to free
  */
@@ -122,6 +154,24 @@ void dc_json_mut_doc_free(dc_json_mut_doc_t* doc);
  * @return DC_OK on success, error code on failure
  */
 dc_status_t dc_json_mut_doc_serialize(const dc_json_mut_doc_t* doc, dc_string_t* result);
+
+/**
+ * @brief Serialize mutable document to compact wire-format JSON string.
+ * @param doc Document to serialize
+ * @param result String to store compact JSON
+ * @return DC_OK on success, error code on failure
+ */
+dc_status_t dc_json_mut_doc_serialize_compact(const dc_json_mut_doc_t* doc, dc_string_t* result);
+
+/**
+ * @brief Serialize mutable document to compact JSON directly in a bump arena slice.
+ * @param doc Document to serialize
+ * @param arena Arena receiving output bytes
+ * @param out Slice pointing to serialized JSON (NUL-terminated)
+ * @return DC_OK on success, error code on failure
+ */
+dc_status_t dc_json_mut_doc_serialize_arena(const dc_json_mut_doc_t* doc,
+                                            dc_arena_t* arena, dc_slice_t* out);
 
 /**
  * @brief Serialize a yyjson value into a dc_string_t using fishydslib allocators.
@@ -143,6 +193,7 @@ dc_status_t dc_json_write_mut_doc_to_string(const yyjson_mut_doc* doc, uint32_t 
 
 /* Value access helpers */
 dc_status_t dc_json_get_string(yyjson_val* val, const char* key, const char** result);
+dc_status_t dc_json_get_slice(yyjson_val* val, const char* key, dc_slice_t* result);
 dc_status_t dc_json_get_int64(yyjson_val* val, const char* key, int64_t* result);
 dc_status_t dc_json_get_uint64(yyjson_val* val, const char* key, uint64_t* result);
 dc_status_t dc_json_get_bool(yyjson_val* val, const char* key, int* result);

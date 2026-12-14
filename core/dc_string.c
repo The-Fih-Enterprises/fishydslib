@@ -11,7 +11,12 @@
 #include <stdint.h>
 #include <stdarg.h>
 
-#if defined(__GLIBC__) && defined(_GNU_SOURCE)
+#if defined(_WIN32)
+    #ifndef WIN32_LEAN_AND_MEAN
+    #define WIN32_LEAN_AND_MEAN
+    #endif
+    #include <windows.h>
+#elif defined(__GLIBC__) && defined(_GNU_SOURCE)
     #define DC_USE_EXPLICIT_BZERO 1
     #include <strings.h>
 #endif
@@ -19,7 +24,9 @@
 static void dc_secure_zero(void* ptr, size_t len) {
     if (!ptr || len == 0) return;
 
-#if defined(DC_USE_EXPLICIT_BZERO)
+#if defined(_WIN32)
+    SecureZeroMemory(ptr, len);
+#elif defined(DC_USE_EXPLICIT_BZERO)
     explicit_bzero(ptr, len);
 #else
     volatile unsigned char* p = (volatile unsigned char*)ptr;

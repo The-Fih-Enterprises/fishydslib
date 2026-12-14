@@ -39,6 +39,28 @@ typedef uint64_t dc_snowflake_t;
 dc_status_t dc_snowflake_from_string(const char* str, dc_snowflake_t* snowflake);
 
 /**
+ * @brief Parse snowflake from length-delimited ASCII digit buffer (zero-copy)
+ * @param data Pointer to ASCII digits (need not be NUL-terminated)
+ * @param len Byte length of buffer (1..20)
+ * @param snowflake Pointer to store parsed snowflake
+ * @return DC_OK on success, error code on failure
+ */
+dc_status_t dc_snowflake_from_buffer(const char* data, size_t len, dc_snowflake_t* snowflake);
+
+/**
+ * @brief Compose a Discord snowflake deterministically from components
+ * @param timestamp_ms Unix timestamp in milliseconds (>= DC_DISCORD_EPOCH, < DC_DISCORD_EPOCH + 2^42)
+ * @param worker_id Worker ID (0-31)
+ * @param process_id Process ID (0-31)
+ * @param increment Per-ms increment (0-4095)
+ * @param snowflake Pointer to store composed snowflake
+ * @return DC_OK on success, error code on failure
+ */
+dc_status_t dc_snowflake_compose(uint64_t timestamp_ms, uint8_t worker_id,
+                                 uint8_t process_id, uint16_t increment,
+                                 dc_snowflake_t* snowflake);
+
+/**
  * @brief Convert snowflake to string
  * @param snowflake Snowflake to convert
  * @param str String to store result

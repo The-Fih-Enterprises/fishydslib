@@ -5,6 +5,9 @@ build/
 build-*/
 cmake-build*/
 vcpkg_installed/
+lean/.lake/
+scripts/AuditApiReference/bin/
+scripts/AuditApiReference/obj/
 *.o
 *.obj
 *.a

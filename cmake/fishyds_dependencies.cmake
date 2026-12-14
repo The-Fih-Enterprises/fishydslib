@@ -62,6 +62,7 @@ endif()
 if(NOT FISHYDS_LIBWEBSOCKETS_FOUND)
     find_package(libwebsockets CONFIG QUIET)
     fishyds_find_first_target(FISHYDS_LIBWEBSOCKETS_TARGET
+        websockets_shared
         websockets
         libwebsockets
         libwebsockets::websockets
@@ -177,6 +178,44 @@ if(NOT ZLIB_FOUND)
     message(FATAL_ERROR
         "zlib not found. Install a CMake package/config for zlib or leave FISHYDS_FETCH_MISSING_DEPS=ON "
         "so fishydslib can download the release archive.${_fishyds_vcpkg_manifest_hint}")
+endif()
+
+# zstd (for Discord Gateway zstd-stream transport compression)
+set(FISHYDS_ZSTD_FOUND FALSE)
+if(PkgConfig_FOUND)
+    pkg_check_modules(ZSTD QUIET IMPORTED_TARGET libzstd)
+    if(TARGET PkgConfig::ZSTD)
+        list(APPEND FISHYDS_DEP_LINK_LIBS PkgConfig::ZSTD)
+        set(FISHYDS_ZSTD_FOUND TRUE)
+    endif()
+endif()
+if(NOT FISHYDS_ZSTD_FOUND)
+    find_package(zstd CONFIG QUIET)
+    fishyds_find_first_target(FISHYDS_ZSTD_TARGET
+        zstd::libzstd_shared
+        zstd::libzstd_static
+        zstd::libzstd
+        libzstd_shared
+        libzstd_static)
+    if(FISHYDS_ZSTD_TARGET)
+        list(APPEND FISHYDS_DEP_LINK_LIBS ${FISHYDS_ZSTD_TARGET})
+        set(FISHYDS_ZSTD_FOUND TRUE)
+    endif()
+endif()
+if(NOT FISHYDS_ZSTD_FOUND)
+    find_path(FISHYDS_ZSTD_INCLUDE_DIR NAMES zstd.h)
+    find_library(FISHYDS_ZSTD_LIBRARY NAMES zstd libzstd zstd_static)
+    if(FISHYDS_ZSTD_INCLUDE_DIR AND FISHYDS_ZSTD_LIBRARY)
+        list(APPEND FISHYDS_DEP_LINK_LIBS ${FISHYDS_ZSTD_LIBRARY})
+        list(APPEND FISHYDS_DEP_INCLUDE_DIRS ${FISHYDS_ZSTD_INCLUDE_DIR})
+        set(FISHYDS_ZSTD_FOUND TRUE)
+    endif()
+endif()
+if(FISHYDS_ZSTD_FOUND)
+    list(APPEND FISHYDS_DEP_COMPILE_DEFINITIONS DC_HAS_ZSTD=1)
+    message(STATUS "fishydslib: zstd enabled (Discord Gateway zstd-stream supported)")
+else()
+    message(STATUS "fishydslib: zstd not found; building without zstd-stream support")
 endif()
 
 # glib (optional)

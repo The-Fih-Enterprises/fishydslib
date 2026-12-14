@@ -137,6 +137,13 @@ add_executable(test_failure_injection_extended
 target_link_libraries(test_failure_injection_extended discordc test_utils)
 target_compile_options(test_failure_injection_extended PRIVATE ${FISHYDS_COMPILE_FLAGS})
 
+# Rewritten high-performance low-level API verification suite
+add_executable(test_lowlevel_v2
+    test_lowlevel_v2.c
+)
+target_link_libraries(test_lowlevel_v2 discordc test_utils)
+target_compile_options(test_lowlevel_v2 PRIVATE ${FISHYDS_COMPILE_FLAGS})
+
 # Add tests to CTest
 add_test(NAME core_tests COMMAND test_core)
 add_test(NAME json_tests COMMAND test_json)
@@ -154,6 +161,7 @@ add_test(NAME models_extended_tests COMMAND test_models_extended)
 add_test(NAME transport_gateway_extended_tests COMMAND test_transport_gateway_extended)
 add_test(NAME core_json_extended_tests COMMAND test_core_json_extended)
 add_test(NAME failure_injection_extended_tests COMMAND test_failure_injection_extended)
+add_test(NAME lowlevel_v2_tests COMMAND test_lowlevel_v2)
 
 # Developer-side public API regression gate. The script is intentionally kept
 # Unix-only until its inventory implementation has a portable C replacement.
@@ -173,6 +181,14 @@ endif()
 
 if(WIN32)
     set(_fishyds_test_path "$ENV{PATH}")
+    foreach(_fishyds_prefix IN LISTS CMAKE_PREFIX_PATH)
+        if(EXISTS "${_fishyds_prefix}/bin")
+            set(_fishyds_test_path "${_fishyds_prefix}/bin;${_fishyds_test_path}")
+        endif()
+        if(EXISTS "${_fishyds_prefix}/debug/bin")
+            set(_fishyds_test_path "${_fishyds_prefix}/debug/bin;${_fishyds_test_path}")
+        endif()
+    endforeach()
     if(DEFINED VCPKG_TARGET_TRIPLET)
         set(_fishyds_vcpkg_bin_dir "${CMAKE_BINARY_DIR}/vcpkg_installed/${VCPKG_TARGET_TRIPLET}/bin")
         set(_fishyds_vcpkg_debug_bin_dir "${CMAKE_BINARY_DIR}/vcpkg_installed/${VCPKG_TARGET_TRIPLET}/debug/bin")
@@ -201,6 +217,7 @@ if(WIN32)
         transport_gateway_extended_tests
         core_json_extended_tests
         failure_injection_extended_tests
+        lowlevel_v2_tests
         PROPERTIES
         ENVIRONMENT "PATH=${_fishyds_test_path_escaped}"
     )
@@ -210,6 +227,6 @@ endif()
 install(TARGETS test_core test_json test_http test_rest test_gateway test_events_expansion test_client_api
                 test_message_payload test_commands_extended test_client_validation_extended
                 test_client_routes_extended test_properties_extended test_models_extended test_transport_gateway_extended
-                test_core_json_extended test_failure_injection_extended
+                test_core_json_extended test_failure_injection_extended test_lowlevel_v2
     RUNTIME DESTINATION bin/tests
 )
