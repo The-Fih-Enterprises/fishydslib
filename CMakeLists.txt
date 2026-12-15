@@ -100,7 +100,6 @@ option(FISHYDS_ENABLE_LTO "Enable LLVM ThinLTO/LTO for optimized builds" OFF)
 option(FISHYDS_ENABLE_TESTS "Build tests" ON)
 option(FISHYDS_ENABLE_CORE_BENCHMARKS "Build zero-dependency C17 low-level benchmarks" ON)
 option(FISHYDS_ENABLE_EXAMPLES "Build examples" OFF)
-option(FISHYDS_ENABLE_BENCHMARKS "Build benchmarks" OFF)
 option(FISHYDS_USE_LLD "Use LLVM lld linker when available" ON)
 
 include(CheckCCompilerFlag)
@@ -298,6 +297,7 @@ set(FISHYDS_SOURCES
     client/dc_commands.c
     client/dc_components_v2.c
     client/dc_message_payload.c
+    client/dc_ui.c
 )
 
 # Create static library
@@ -368,12 +368,6 @@ if(FISHYDS_ENABLE_CORE_BENCHMARKS)
            AND NOT FISHYDS_C_COMPILER_FRONTEND STREQUAL "MSVC"))
         target_compile_options(bench_lowlevel_v2 PRIVATE -O3 -DNDEBUG)
     endif()
-endif()
-
-# Benchmarks (Google Benchmark C++ suite)
-if(FISHYDS_ENABLE_BENCHMARKS)
-    enable_language(CXX)
-    add_subdirectory(benchmarks)
 endif()
 
 # Install targets

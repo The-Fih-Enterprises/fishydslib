@@ -21,6 +21,7 @@
 #include "model/dc_channel.h"
 #include "model/dc_message.h"
 #include "client/dc_message_payload.h"
+#include "client/dc_ui.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -106,20 +107,10 @@ dc_status_t dc_client_config_set_user_agent_info(dc_client_config_t* config, con
 dc_status_t dc_client_create(const dc_client_config_t* config, dc_client_t** client);
 
 /**
- * @brief Initialize client (alias of dc_client_create)
- */
-dc_status_t dc_client_init(const dc_client_config_t* config, dc_client_t** client);
-
-/**
  * @brief Free Discord client
  * @param client Client to free
  */
 void dc_client_free(dc_client_t* client);
-
-/**
- * @brief Shutdown client (alias of dc_client_free)
- */
-void dc_client_shutdown(dc_client_t* client);
 
 /**
  * @brief Set logger callback on an existing client
@@ -346,6 +337,19 @@ dc_status_t dc_client_create_message_payload(dc_client_t* client,
                                              dc_snowflake_t channel_id,
                                              const dc_message_payload_t* payload,
                                              dc_snowflake_t* message_id);
+
+/**
+ * @brief Create a Components V2 message directly from a zero-malloc Arena UI builder
+ * @param client Discord client
+ * @param channel_id Channel ID
+ * @param ui Finalizable dc_ui_t builder (message mode)
+ * @param message_id Pointer to store created message ID (optional)
+ * @return DC_OK on success, error code on failure
+ */
+dc_status_t dc_client_create_message_ui(dc_client_t* client,
+                                        dc_snowflake_t channel_id,
+                                        dc_ui_t* ui,
+                                        dc_snowflake_t* message_id);
 
 /** Create a message with one multipart file and raw payload_json. */
 dc_status_t dc_client_create_message_multipart(

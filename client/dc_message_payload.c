@@ -15,6 +15,7 @@
 #include "json/dc_json_model.h"
 
 #define DC_MESSAGE_CONTENT_MAX_LEN_LOCAL 2000u
+#define DC_MESSAGE_V2_TEXT_TOTAL_MAX_LEN 4000u
 #define DC_MESSAGE_UPLOAD_FILENAME_MAX_LEN 255u
 #define DC_MESSAGE_UPLOAD_DESCRIPTION_MAX_LEN 1024u
 
@@ -27,6 +28,7 @@ static void dc_message_upload_free(dc_message_upload_t* upload) {
 
 typedef struct {
     size_t count;
+    size_t total_text_chars;
     int32_t ids[DC_COMPONENTS_V2_MAX_TOTAL];
     size_t id_count;
     const char* custom_ids[DC_COMPONENTS_V2_MAX_TOTAL];
@@ -55,6 +57,15 @@ static dc_status_t dc_message_payload_track_component(
     if (!component || !state) return DC_ERROR_NULL_POINTER;
     if (state->count >= DC_COMPONENTS_V2_MAX_TOTAL) return DC_ERROR_INVALID_PARAM;
     state->count++;
+
+    if (component->type == DC_COMPONENT_TYPE_TEXT_DISPLAY && component->content.is_set) {
+        size_t text_len = dc_string_length(&component->content.value);
+        if (text_len > DC_MESSAGE_V2_TEXT_TOTAL_MAX_LEN ||
+            state->total_text_chars > DC_MESSAGE_V2_TEXT_TOTAL_MAX_LEN - text_len) {
+            return DC_ERROR_INVALID_PARAM;
+        }
+        state->total_text_chars += text_len;
+    }
 
     if (component->id.is_set && component->id.value != 0) {
         for (size_t i = 0; i < state->id_count; i++) {
@@ -331,7 +342,7 @@ dc_status_t dc_message_payload_to_json(const dc_message_payload_t* payload,
             }
         }
     }
-    if (st == DC_OK) st = dc_json_mut_doc_serialize(&doc, out_json);
+    if (st == DC_OK) st = dc_json_mut_doc_serialize_compact(&doc, out_json);
     dc_json_mut_doc_free(&doc);
     return st;
 }

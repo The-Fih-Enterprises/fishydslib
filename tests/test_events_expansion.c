@@ -142,13 +142,13 @@ void test_parse_message_create(void) {
         "\"timestamp\": \"2023-01-01T00:00:00+00:00\""
     "}";
 
-    dc_message_t msg;
-    TEST_ASSERT_EQ(DC_OK, dc_gateway_event_parse_message_create(json, &msg), "parse message create ok");
-    TEST_ASSERT_EQ(99999, msg.id, "message id");
-    TEST_ASSERT_STR_EQ("Hello world", dc_string_cstr(&msg.content), "message content");
-    TEST_ASSERT_EQ(12345, msg.author.id, "author id");
+    dc_gateway_message_create_t ev;
+    TEST_ASSERT_EQ(DC_OK, dc_gateway_event_parse_message_create_full(json, &ev), "parse message create ok");
+    TEST_ASSERT_EQ(99999, ev.message.id, "message id");
+    TEST_ASSERT_STR_EQ("Hello world", dc_string_cstr(&ev.message.content), "message content");
+    TEST_ASSERT_EQ(12345, ev.message.author.id, "author id");
     
-    dc_message_free(&msg);
+    dc_gateway_message_create_free(&ev);
 }
 
 void test_parse_message_create_full(void) {
@@ -363,29 +363,29 @@ void test_parse_message_with_extra_fields(void) {
         "}]"
     "}";
 
-    dc_message_t msg;
-    TEST_ASSERT_EQ(DC_OK, dc_gateway_event_parse_message_create(json, &msg), "parse rich message ok");
+    dc_gateway_message_create_t ev;
+    TEST_ASSERT_EQ(DC_OK, dc_gateway_event_parse_message_create_full(json, &ev), "parse rich message ok");
     
     // Check attachments
-    TEST_ASSERT_EQ(1, dc_vec_length(&msg.attachments), "attachments count");
-    dc_attachment_t* att = (dc_attachment_t*)dc_vec_at(&msg.attachments, (size_t)0);
+    TEST_ASSERT_EQ(1, dc_vec_length(&ev.message.attachments), "attachments count");
+    dc_attachment_t* att = (dc_attachment_t*)dc_vec_at(&ev.message.attachments, (size_t)0);
     TEST_ASSERT_EQ(101010, att->id, "attachment id");
     TEST_ASSERT_STR_EQ("test.png", dc_string_cstr(&att->filename), "attachment filename");
     TEST_ASSERT_EQ(1024, att->size, "attachment size");
 
     // Check embeds
-    TEST_ASSERT_EQ(1, dc_vec_length(&msg.embeds), "embeds count");
-    dc_embed_t* emb = (dc_embed_t*)dc_vec_at(&msg.embeds, (size_t)0);
+    TEST_ASSERT_EQ(1, dc_vec_length(&ev.message.embeds), "embeds count");
+    dc_embed_t* emb = (dc_embed_t*)dc_vec_at(&ev.message.embeds, (size_t)0);
     TEST_ASSERT_STR_EQ("Embed Title", dc_string_cstr(&emb->title.value), "embed title");
     TEST_ASSERT_EQ(16711680, emb->color, "embed color");
 
     // Check mentions
-    TEST_ASSERT_EQ(1, dc_vec_length(&msg.mentions), "mentions count");
-    dc_guild_member_t* ment = (dc_guild_member_t*)dc_vec_at(&msg.mentions, (size_t)0);
+    TEST_ASSERT_EQ(1, dc_vec_length(&ev.message.mentions), "mentions count");
+    dc_guild_member_t* ment = (dc_guild_member_t*)dc_vec_at(&ev.message.mentions, (size_t)0);
     TEST_ASSERT_EQ(998877, ment->user.id, "mentioned user id");
     TEST_ASSERT_STR_EQ("MentionedNick", dc_string_cstr(&ment->nick.value), "mentioned member nick");
 
-    dc_message_free(&msg);
+    dc_gateway_message_create_free(&ev);
 }
 
 void test_parse_ready_with_extended_user_fields(void) {
@@ -432,19 +432,19 @@ void test_parse_message_with_documented_extended_fields(void) {
         "\"type\": 0"
     "}";
 
-    dc_message_t msg;
-    TEST_ASSERT_EQ(DC_OK, dc_gateway_event_parse_message_create(json, &msg),
+    dc_gateway_message_create_t ev;
+    TEST_ASSERT_EQ(DC_OK, dc_gateway_event_parse_message_create_full(json, &ev),
                    "parse message with documented extended fields");
-    TEST_ASSERT_EQ(1, msg.has_application, "message has application");
-    TEST_ASSERT_EQ(1, msg.has_message_snapshots, "message has message snapshots");
-    TEST_ASSERT_EQ(1, msg.has_interaction_metadata, "message has interaction metadata");
-    TEST_ASSERT_EQ(1, msg.has_resolved, "message has resolved");
-    TEST_ASSERT_EQ(1, msg.has_poll, "message has poll");
-    TEST_ASSERT_NEQ(NULL, strstr(dc_string_cstr(&msg.application_json), "\"id\":\"777\""),
+    TEST_ASSERT_EQ(1, ev.message.has_application, "message has application");
+    TEST_ASSERT_EQ(1, ev.message.has_message_snapshots, "message has message snapshots");
+    TEST_ASSERT_EQ(1, ev.message.has_interaction_metadata, "message has interaction metadata");
+    TEST_ASSERT_EQ(1, ev.message.has_resolved, "message has resolved");
+    TEST_ASSERT_EQ(1, ev.message.has_poll, "message has poll");
+    TEST_ASSERT_NEQ(NULL, strstr(dc_string_cstr(&ev.message.application_json), "\"id\":\"777\""),
                     "application json includes id");
-    TEST_ASSERT_NEQ(NULL, strstr(dc_string_cstr(&msg.poll_json), "\"layout_type\":1"),
+    TEST_ASSERT_NEQ(NULL, strstr(dc_string_cstr(&ev.message.poll_json), "\"layout_type\":1"),
                     "poll json includes layout type");
-    dc_message_free(&msg);
+    dc_gateway_message_create_free(&ev);
 }
 
 void test_gateway_event_kind_includes_interaction_create(void) {

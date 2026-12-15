@@ -163,18 +163,16 @@ add_test(NAME core_json_extended_tests COMMAND test_core_json_extended)
 add_test(NAME failure_injection_extended_tests COMMAND test_failure_injection_extended)
 add_test(NAME lowlevel_v2_tests COMMAND test_lowlevel_v2)
 
-# Developer-side public API regression gate. The script is intentionally kept
-# Unix-only until its inventory implementation has a portable C replacement.
-if(UNIX)
-    find_program(_fishyds_bash_executable bash)
-    find_program(_fishyds_rg_executable rg)
-    find_program(_fishyds_perl_executable perl)
-    if(_fishyds_bash_executable AND _fishyds_rg_executable AND _fishyds_perl_executable)
+# Cross-platform C# public API documentation regression gate (Windows + Linux)
+option(FISHYDS_ENABLE_API_AUDIT_TEST "Register C# AuditApiReference in CTest when dotnet is available" OFF)
+if(FISHYDS_ENABLE_API_AUDIT_TEST)
+    find_program(_fishyds_dotnet_executable dotnet)
+    if(_fishyds_dotnet_executable)
         add_test(
             NAME public_api_reference_audit
-            COMMAND "${_fishyds_bash_executable}"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/audit_public_api_coverage.sh"
-                    "${PROJECT_SOURCE_DIR}"
+            COMMAND "${_fishyds_dotnet_executable}" run --no-restore --project
+                    "${PROJECT_SOURCE_DIR}/scripts/AuditApiReference" --
+                    --root "${PROJECT_SOURCE_DIR}"
         )
     endif()
 endif()

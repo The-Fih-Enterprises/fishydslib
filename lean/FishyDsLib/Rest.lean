@@ -24,15 +24,26 @@ inductive RestRoute where
   | createMessage (channelId : Snowflake)
   | editMessage (channelId messageId : Snowflake)
   | deleteMessage (channelId messageId : Snowflake)
+  | addReaction (channelId messageId : Snowflake) (emojiEncoded : String)
+  | createThreadFromMessage (channelId messageId : Snowflake)
   | getGuild (guildId : Snowflake)
+  | getGuildMember (guildId userId : Snowflake)
+  | addMemberRole (guildId userId roleId : Snowflake)
+  | removeMemberRole (guildId userId roleId : Snowflake)
+  | createGlobalCommand (applicationId : Snowflake)
+  | createGuildCommand (applicationId guildId : Snowflake)
   | interactionCallback (interactionId : Snowflake) (token : String)
-  deriving Repr
+  | editOriginalInteraction (applicationId : Snowflake) (token : String)
+  | createFollowup (applicationId : Snowflake) (token : String)
+  deriving Repr, BEq
 
 def RestRoute.method : RestRoute → HttpMethod
-  | .getCurrentUser | .getGatewayBot | .getChannel _ | .getGuild _ => .get
-  | .createMessage _ | .interactionCallback _ _ => .post
-  | .editMessage _ _ => .patch
-  | .deleteMessage _ _ => .delete
+  | .getCurrentUser | .getGatewayBot | .getChannel _ | .getGuild _ | .getGuildMember _ _ => .get
+  | .createMessage _ | .createThreadFromMessage _ _ | .createGlobalCommand _
+  | .createGuildCommand _ _ | .interactionCallback _ _ | .createFollowup _ _ => .post
+  | .addReaction _ _ _ | .addMemberRole _ _ _ => .put
+  | .editMessage _ _ | .editOriginalInteraction _ _ => .patch
+  | .deleteMessage _ _ | .removeMemberRole _ _ _ => .delete
 
 def RestRoute.path : RestRoute → String
   | .getCurrentUser => "/users/@me"
@@ -41,8 +52,17 @@ def RestRoute.path : RestRoute → String
   | .createMessage cid => s!"/channels/{cid}/messages"
   | .editMessage cid mid => s!"/channels/{cid}/messages/{mid}"
   | .deleteMessage cid mid => s!"/channels/{cid}/messages/{mid}"
+  | .addReaction cid mid emoji => s!"/channels/{cid}/messages/{mid}/reactions/{emoji}/@me"
+  | .createThreadFromMessage cid mid => s!"/channels/{cid}/messages/{mid}/threads"
   | .getGuild gid => s!"/guilds/{gid}"
+  | .getGuildMember gid uid => s!"/guilds/{gid}/members/{uid}"
+  | .addMemberRole gid uid rid => s!"/guilds/{gid}/members/{uid}/roles/{rid}"
+  | .removeMemberRole gid uid rid => s!"/guilds/{gid}/members/{uid}/roles/{rid}"
+  | .createGlobalCommand aid => s!"/applications/{aid}/commands"
+  | .createGuildCommand aid gid => s!"/applications/{aid}/guilds/{gid}/commands"
   | .interactionCallback iid tok => s!"/interactions/{iid}/{tok}/callback"
+  | .editOriginalInteraction aid tok => s!"/webhooks/{aid}/{tok}/messages/@original"
+  | .createFollowup aid tok => s!"/webhooks/{aid}/{tok}"
 
 def RestRoute.bucketKey : RestRoute → String
   | .getCurrentUser => "GET /users/@me|global"
@@ -51,11 +71,20 @@ def RestRoute.bucketKey : RestRoute → String
   | .createMessage cid => s!"POST /channels/:id/messages|channels/{cid}"
   | .editMessage cid _ => s!"PATCH /channels/:id/messages/:id|channels/{cid}"
   | .deleteMessage cid _ => s!"DELETE /channels/:id/messages/:id|channels/{cid}"
+  | .addReaction cid _ _ => s!"PUT /channels/:id/messages/:id/reactions/:emoji/@me|channels/{cid}"
+  | .createThreadFromMessage cid _ => s!"POST /channels/:id/messages/:id/threads|channels/{cid}"
   | .getGuild gid => s!"GET /guilds/:id|guilds/{gid}"
+  | .getGuildMember gid _ => s!"GET /guilds/:id/members/:id|guilds/{gid}"
+  | .addMemberRole gid _ _ => s!"PUT /guilds/:id/members/:id/roles/:id|guilds/{gid}"
+  | .removeMemberRole gid _ _ => s!"DELETE /guilds/:id/members/:id/roles/:id|guilds/{gid}"
+  | .createGlobalCommand aid => s!"POST /applications/:id/commands|apps/{aid}"
+  | .createGuildCommand _ gid => s!"POST /applications/:id/guilds/:id/commands|guilds/{gid}"
   | .interactionCallback iid _ => s!"POST /interactions/:id/:token/callback|interactions/{iid}"
+  | .editOriginalInteraction aid tok => s!"PATCH /webhooks/:id/:token/messages/@original|webhooks/{aid}/{tok}"
+  | .createFollowup aid tok => s!"POST /webhooks/:id/:token|webhooks/{aid}/{tok}"
 
 def RestRoute.isInteraction : RestRoute → Bool
-  | .interactionCallback _ _ => true
+  | .interactionCallback _ _ | .editOriginalInteraction _ _ | .createFollowup _ _ => true
   | _ => false
 
 /-- Live O(1) Discord REST rate limiter backed by our GC-finalized C `dc_rl_engine_t`. -/

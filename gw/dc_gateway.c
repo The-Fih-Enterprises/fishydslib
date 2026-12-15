@@ -76,14 +76,7 @@ struct dc_gateway_client {
     uint64_t next_heartbeat_ms;
     uint64_t last_heartbeat_sent_ms;
     uint64_t last_heartbeat_ack_ms;
-    int awaiting_heartbeat_ack;
 
-    int has_seq;
-    int64_t last_seq;
-    int has_dispatch_seq;
-    int64_t last_dispatch_seq;
-
-    int should_resume;
     int reconnect_requested;
     int manual_disconnect;
     uint64_t reconnect_at_ms;
@@ -132,14 +125,10 @@ static void dc_gateway_set_state(dc_gateway_client_t* client, dc_gateway_state_t
 
 static void dc_gateway_clear_session(dc_gateway_client_t* client) {
     if (!client) return;
-    client->should_resume = 0;
-    client->has_seq = 0;
-    client->last_seq = 0;
-    client->has_dispatch_seq = 0;
-    client->last_dispatch_seq = 0;
     client->fsm.has_session = 0;
     client->fsm.has_seq = 0;
     client->fsm.last_seq = 0;
+    client->fsm.awaiting_heartbeat_ack = 0;
     dc_string_clear(&client->session_id);
     dc_string_clear(&client->resume_url);
 }
@@ -166,7 +155,7 @@ static void dc_gateway_schedule_reconnect(dc_gateway_client_t* client) {
     }
     client->reconnect_at_ms = now + total;
     client->reconnect_requested = 1;
-    client->awaiting_heartbeat_ack = 0;
+    client->fsm.awaiting_heartbeat_ack = 0;
     client->heartbeat_interval_ms = 0;
     client->next_heartbeat_ms = 0;
     client->last_heartbeat_sent_ms = 0;
@@ -312,8 +301,8 @@ static dc_status_t dc_gateway_build_heartbeat_payload(dc_gateway_client_t* clien
     if (st != DC_OK) return st;
     yyjson_mut_val* root = doc.root;
     yyjson_mut_obj_add_int(doc.doc, root, "op", (int64_t)DC_GATEWAY_OP_HEARTBEAT);
-    if (client->has_seq) {
-        yyjson_mut_obj_add_int(doc.doc, root, "d", client->last_seq);
+    if (client->fsm.has_seq) {
+        yyjson_mut_obj_add_int(doc.doc, root, "d", client->fsm.last_seq);
     } else {
         yyjson_mut_obj_add_null(doc.doc, root, "d");
     }
@@ -372,7 +361,7 @@ static dc_status_t dc_gateway_build_resume_payload(dc_gateway_client_t* client, 
 
     yyjson_mut_obj_add_strcpy(doc.doc, d, "token", dc_string_cstr(&client->token));
     yyjson_mut_obj_add_strcpy(doc.doc, d, "session_id", dc_string_cstr(&client->session_id));
-    yyjson_mut_obj_add_int(doc.doc, d, "seq", client->last_seq);
+    yyjson_mut_obj_add_int(doc.doc, d, "seq", client->fsm.last_seq);
 
     st = dc_gateway_json_serialize(doc.doc, out);
     dc_json_mut_doc_free(&doc);
@@ -737,12 +726,7 @@ static dc_status_t dc_gateway_handle_payload(dc_gateway_client_t* client, const 
     }
 
     dc_nullable_i64_t seq = {0};
-    if (dc_json_get_int64_nullable(root, "s", &seq) == DC_OK && !seq.is_null) {
-        if (!client->has_seq || seq.value > client->last_seq) {
-            client->has_seq = 1;
-            client->last_seq = seq.value;
-        }
-    }
+    (void)dc_json_get_int64_nullable(root, "s", &seq);
 
     dc_nullable_cstr_t t = {0};
     if (dc_json_get_string_nullable(root, "t", &t) != DC_OK) {
@@ -754,29 +738,30 @@ static dc_status_t dc_gateway_handle_payload(dc_gateway_client_t* client, const 
     switch (op) {
         case DC_GATEWAY_OP_HELLO: {
             int64_t interval = 0;
-            if (d && dc_json_get_int64(d, "heartbeat_interval", &interval) == DC_OK) {
-                client->heartbeat_interval_ms = (uint32_t)interval;
+            uint32_t interval_ms = 0;
+            if (d && dc_json_get_int64(d, "heartbeat_interval", &interval) == DC_OK && interval > 0) {
+                interval_ms = (uint32_t)interval;
+                client->heartbeat_interval_ms = interval_ms;
                 uint64_t now = dc_gateway_now_ms();
                 double jitter = (double)rand() / (double)RAND_MAX;
                 client->next_heartbeat_ms = now + (uint64_t)(jitter * (double)client->heartbeat_interval_ms);
-                client->awaiting_heartbeat_ack = 0;
                 client->last_heartbeat_ack_ms = now;
             }
 
+            dc_gw_fsm_action_t act = dc_gw_fsm_on_hello(&client->fsm, interval_ms);
             dc_string_t payload;
             dc_string_init(&payload);
-            if (client->should_resume && client->has_seq &&
+            if (act == DC_GW_ACTION_SEND_RESUME &&
                 dc_string_length(&client->session_id) > 0 &&
                 dc_string_length(&client->resume_url) > 0) {
                 st = dc_gateway_build_resume_payload(client, &payload);
                 if (st == DC_OK) {
                     uint64_t now = dc_gateway_now_ms();
-                    client->awaiting_heartbeat_ack = 0;
                     dc_gateway_send_payload(client, &payload, 1, now, DC_GATEWAY_OP_RESUME);
                     dc_gateway_set_state(client, DC_GATEWAY_RESUMING);
                     if (client->wsi) lws_callback_on_writable(client->wsi);
                 }
-            } else {
+            } else if (act != DC_GW_ACTION_FATAL_STOP) {
                 st = dc_gateway_build_identify_payload(client, &payload);
                 if (st == DC_OK) {
                     uint64_t now = dc_gateway_now_ms();
@@ -806,10 +791,11 @@ static dc_status_t dc_gateway_handle_payload(dc_gateway_client_t* client, const 
             break;
         }
         case DC_GATEWAY_OP_HEARTBEAT_ACK:
-            client->awaiting_heartbeat_ack = 0;
+            dc_gw_fsm_on_heartbeat_ack(&client->fsm);
             client->last_heartbeat_ack_ms = dc_gateway_now_ms();
             break;
         case DC_GATEWAY_OP_RECONNECT:
+            (void)dc_gw_fsm_on_reconnect(&client->fsm);
             dc_gateway_schedule_reconnect(client);
             dc_gateway_set_state(client, DC_GATEWAY_RECONNECTING);
             break;
@@ -818,8 +804,8 @@ static dc_status_t dc_gateway_handle_payload(dc_gateway_client_t* client, const 
             if (d && yyjson_is_bool(d)) {
                 resumable = yyjson_get_bool(d) ? 1 : 0;
             }
-            client->should_resume = resumable;
-            if (!resumable) {
+            dc_gw_fsm_action_t act = dc_gw_fsm_on_invalid_session(&client->fsm, resumable);
+            if (act == DC_GW_ACTION_RECONNECT_IDENTIFY) {
                 dc_gateway_clear_session(client);
             }
             {
@@ -840,18 +826,22 @@ static dc_status_t dc_gateway_handle_payload(dc_gateway_client_t* client, const 
         }
         case DC_GATEWAY_OP_DISPATCH:
             if (!t.is_null && t.value) {
+                int is_ready = (strcmp(t.value, "READY") == 0);
+                int is_resumed = (strcmp(t.value, "RESUMED") == 0);
                 if (!seq.is_null) {
-                    if (client->has_dispatch_seq && seq.value <= client->last_dispatch_seq) {
+                    if (!dc_gw_fsm_on_dispatch(&client->fsm, seq.value, is_ready, is_resumed)) {
                         break;
                     }
-                    client->has_dispatch_seq = 1;
-                    client->last_dispatch_seq = seq.value;
+                } else if (is_ready) {
+                    client->fsm.has_session = 1;
+                    client->fsm.state = DC_GATEWAY_READY;
+                } else if (is_resumed) {
+                    client->fsm.state = DC_GATEWAY_READY;
                 }
-                if (strcmp(t.value, "READY") == 0 && d) {
+                if (is_ready && d) {
                     dc_gateway_store_ready_fields(client, d);
-                    client->should_resume = 1;
                     dc_gateway_set_state(client, DC_GATEWAY_READY);
-                } else if (strcmp(t.value, "RESUMED") == 0) {
+                } else if (is_resumed) {
                     dc_gateway_set_state(client, DC_GATEWAY_READY);
                 }
                 dc_gateway_emit_event(client, t.value, d);
@@ -1312,16 +1302,16 @@ dc_status_t dc_gateway_client_connect(dc_gateway_client_t* client, const char* g
         if (dc_string_length(&client->resume_url) > 0 &&
             dc_string_length(&client->session_id) > 0) {
             gateway_url = dc_string_cstr(&client->resume_url);
-            client->should_resume = 1;
+            client->fsm.has_session = 1;
         } else if (dc_string_length(&client->base_url) > 0) {
             gateway_url = dc_string_cstr(&client->base_url);
-            client->should_resume = 0;
+            client->fsm.has_session = 0;
         } else {
             return DC_ERROR_INVALID_PARAM;
         }
     } else {
         dc_string_set_cstr(&client->base_url, gateway_url);
-        client->should_resume = 0;
+        client->fsm.has_session = 0;
     }
 
     dc_string_t validated_url;
@@ -1354,11 +1344,12 @@ static void dc_gateway_maybe_send_heartbeat(dc_gateway_client_t* client) {
     uint64_t now = dc_gateway_now_ms();
     if (now < client->next_heartbeat_ms) return;
 
-    if (client->awaiting_heartbeat_ack) {
+    if (client->fsm.awaiting_heartbeat_ack) {
         uint64_t timeout_ms = client->heartbeat_timeout_ms > 0 ?
                               client->heartbeat_timeout_ms :
                               client->heartbeat_interval_ms;
         if (now - client->last_heartbeat_sent_ms > timeout_ms) {
+            (void)dc_gw_fsm_on_heartbeat_tick(&client->fsm);
             client->last_error = DC_ERROR_TIMEOUT;
             lws_close_reason(client->wsi, LWS_CLOSE_STATUS_NORMAL, NULL, (size_t)0);
             lws_callback_on_writable(client->wsi);
@@ -1366,12 +1357,14 @@ static void dc_gateway_maybe_send_heartbeat(dc_gateway_client_t* client) {
         }
     }
 
+    dc_gw_fsm_action_t act = dc_gw_fsm_on_heartbeat_tick(&client->fsm);
+    if (act != DC_GW_ACTION_SEND_HEARTBEAT) return;
+
     dc_string_t payload;
     dc_string_init(&payload);
     if (dc_gateway_build_heartbeat_payload(client, &payload) == DC_OK) {
         dc_gateway_send_payload(client, &payload, 1, now, DC_GATEWAY_OP_HEARTBEAT);
         client->last_heartbeat_sent_ms = now;
-        client->awaiting_heartbeat_ack = 1;
         client->next_heartbeat_ms = now + client->heartbeat_interval_ms;
         lws_callback_on_writable(client->wsi);
     }

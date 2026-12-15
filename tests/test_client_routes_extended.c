@@ -160,9 +160,6 @@ static void test_client_lifecycle(void) {
     CHECK_STATUS(DC_ERROR_INVALID_PARAM, dc_client_create(&config, &client));
     config.token = "";
     CHECK_STATUS(DC_ERROR_INVALID_PARAM, dc_client_create(&config, &client));
-    CHECK_STATUS(DC_ERROR_NULL_POINTER, dc_client_init(NULL, &client));
-    CHECK_STATUS(DC_ERROR_NULL_POINTER, dc_client_init(&config, NULL));
-    CHECK_STATUS(DC_ERROR_INVALID_PARAM, dc_client_init(&config, &client));
 
     log_probe_t probe;
     memset(&probe, 0, sizeof(probe));
@@ -204,15 +201,14 @@ static void test_client_lifecycle(void) {
     CHECK_TRUE(probe.calls == calls_before_disable);
     dc_client_set_logger(NULL, probe_logger, &probe, DC_LOG_TRACE);
 
-    dc_client_shutdown(client);
+    dc_client_free(client);
     client = NULL;
     config.log_callback = NULL;
     config.log_user_data = NULL;
-    CHECK_STATUS(DC_OK, dc_client_init(&config, &client));
+    CHECK_STATUS(DC_OK, dc_client_create(&config, &client));
     CHECK_TRUE(client != NULL);
     dc_client_free(client);
     dc_client_free(NULL);
-    dc_client_shutdown(NULL);
 
     dc_client_config_init(&config);
     config.token = "bearer_offline_unit_test_token";

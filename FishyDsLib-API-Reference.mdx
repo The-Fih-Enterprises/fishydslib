@@ -43,7 +43,7 @@ headers remain the source of truth when upgrading.
 |-----|------|-------------|
 | `dc_client_t` | Opaque struct | Main client handle created by `dc_client_create` and owned/freed by `dc_client_free`. |
 | `dc_gateway_info_t` | Struct | Result model for `/gateway/bot` metadata (`url`, shard recommendation, session start limits). |
-| `dc_client_config_t` | Struct | Client startup configuration passed into `dc_client_create` / `dc_client_init`. |
+| `dc_client_config_t` | Struct | Client startup configuration passed into `dc_client_create`. |
 
 #### `dc_client_config_t` Fields
 
@@ -77,9 +77,7 @@ headers remain the source of truth when upgrading.
 | `dc_client_config_init(dc_client_config_t* config)` | `config`: Pointer to client config struct to initialize | `void` | Fill config with safe defaults |
 | `dc_client_config_set_user_agent_info(dc_client_config_t* config, const dc_user_agent_t* ua)` | `config`: Client configuration, `ua`: User-Agent descriptor | `dc_status_t`: `DC_OK` on success, error code on failure | Set structured User-Agent metadata |
 | `dc_client_create(const dc_client_config_t* config, dc_client_t** client)` | `config`: Client configuration, `client`: Pointer to store created client | `dc_status_t`: `DC_OK` on success, error code on failure | Create client instance |
-| `dc_client_init(const dc_client_config_t* config, dc_client_t** client)` | `config`: Client configuration, `client`: Pointer to store initialized client | `dc_status_t`: `DC_OK` on success, error code on failure | Alias of `dc_client_create` |
 | `dc_client_free(dc_client_t* client)` | `client`: Client to free | `void` | Free client and owned resources |
-| `dc_client_shutdown(dc_client_t* client)` | `client`: Client to shutdown | `void` | Alias of `dc_client_free` |
 
 **Example: Creating and running a client safely**
 
@@ -227,6 +225,7 @@ int main(void) {
 | `dc_client_create_message(dc_client_t* client, dc_snowflake_t channel_id, const char* content, dc_snowflake_t* message_id)` | `client`: Discord client, `channel_id`: Channel ID, `content`: Message content, `message_id`: Pointer to store created message ID (optional) | `dc_status_t`: `DC_OK` on success, error code on failure | Send a text message |
 | `dc_client_create_message_json(dc_client_t* client, dc_snowflake_t channel_id, const char* json_body, dc_snowflake_t* message_id)` | `client`: Discord client, `channel_id`: Channel ID, `json_body`: Message JSON payload, `message_id`: Pointer to store created message ID (optional) | `dc_status_t`: `DC_OK` on success, error code on failure | Send message from raw JSON body |
 | `dc_client_create_message_payload(dc_client_t* client, dc_snowflake_t channel_id, const dc_message_payload_t* payload, dc_snowflake_t* message_id)` | `client`: Discord client, `channel_id`: Channel ID, `payload`: Validated typed payload, `message_id`: Optional output | `dc_status_t`: `DC_OK` on success, error code on failure | Send a typed standard or Components V2 message |
+| `dc_client_create_message_ui(dc_client_t* client, dc_snowflake_t channel_id, dc_ui_t* ui, dc_snowflake_t* message_id)` | `client`: Discord client, `channel_id`: Channel ID, `ui`: Zero-malloc Arena UI builder, `message_id`: Optional output | `dc_status_t`: `DC_OK` on success, error code on failure | Finalize a `dc_ui_t` Components V2 card and send it with zero intermediate heap churn |
 | `dc_client_create_message_multipart(...)`, `dc_client_create_message_payload_multipart(...)` | Channel, raw or typed payload, one file buffer and metadata, optional message ID | `dc_status_t`: `DC_OK` on success, error code on failure | Create a message with one `files[0]` multipart upload |
 | `dc_client_get_channel(dc_client_t* client, dc_snowflake_t channel_id, dc_channel_t* channel)` | `client`: Discord client, `channel_id`: Channel ID, `channel`: Output channel (overwritten) | `dc_status_t`: `DC_OK` on success, error code on failure | Fetch channel object |
 | `dc_client_modify_channel_json(dc_client_t* client, dc_snowflake_t channel_id, const char* json_body, dc_channel_t* channel)` | `client`: Discord client, `channel_id`: Channel ID, `json_body`: JSON payload for `PATCH /channels/{channel.id}`, `channel`: Output channel (optional) | `dc_status_t`: `DC_OK` on success, error code on failure | Patch channel via JSON body |
@@ -1035,7 +1034,6 @@ Use this router setup with client config like:
 | `dc_gateway_message_create_init(dc_gateway_message_create_t* msg)` | `msg`: MESSAGE_CREATE wrapper to initialize | `dc_status_t`: `DC_OK` on success, error code on failure | Init full `MESSAGE_CREATE` wrapper |
 | `dc_gateway_message_create_free(dc_gateway_message_create_t* msg)` | `msg`: MESSAGE_CREATE wrapper to free | `void` | Free full `MESSAGE_CREATE` wrapper |
 | `dc_gateway_event_parse_message_create_full(const char* event_data, dc_gateway_message_create_t* msg)` | `event_data`: MESSAGE_CREATE JSON data, `msg`: Output wrapper to populate | `dc_status_t`: `DC_OK` on success, error code on failure | Parse full `MESSAGE_CREATE` payload (guild_id/member) |
-| `dc_gateway_event_parse_message_create(const char* event_data, dc_message_t* message)` | `event_data`: MESSAGE_CREATE JSON data, `message`: Output message model to populate | `dc_status_t`: `DC_OK` on success, error code on failure | Parse message-only `MESSAGE_CREATE` payload (legacy) |
 | `dc_gateway_message_update_init(dc_gateway_message_update_t* update)` | `update`: MESSAGE_UPDATE wrapper to initialize | `dc_status_t`: `DC_OK` on success, error code on failure | Init partial `MESSAGE_UPDATE` wrapper |
 | `dc_gateway_message_update_free(dc_gateway_message_update_t* update)` | `update`: MESSAGE_UPDATE wrapper to free | `void` | Free partial `MESSAGE_UPDATE` wrapper |
 | `dc_gateway_event_parse_message_update(const char* event_data, dc_gateway_message_update_t* update)` | `event_data`: MESSAGE_UPDATE JSON data, `update`: Output wrapper to populate | `dc_status_t`: `DC_OK` on success, error code on failure | Parse partial `MESSAGE_UPDATE` payload with typed common fields plus `raw_json` for unlifted fields |
@@ -1564,6 +1562,50 @@ These are intended to be used directly when constructing requests, parsing event
 | `dc_async_rest_submit(dc_async_rest_t* client, const dc_rest_request_t* request, uint64_t affinity_key, dc_async_rest_callback_t callback, void* userdata, uint64_t* out_request_id)` | Client, REST request, affinity key, completion callback, userdata, optional ID | `dc_status_t` | Submit non-blocking Discord v10 REST request with automatic 429 retry scheduling |
 | `dc_async_rest_cancel(dc_async_rest_t* client, uint64_t request_id)` | Async REST handle and request ID | `dc_status_t` | Cancel a queued or in-flight async REST request |
 | `dc_async_rest_pending(const dc_async_rest_t* client)` | Async REST handle | `size_t` | Number of queued and in-flight async REST requests |
+
+### Zero-Malloc Arena Components V2 & Modals V2 Builder (`client/dc_ui.h`)
+
+| Function | Parameters | Return | Description |
+|----------|------------|--------|-------------|
+| `dc_ui_begin_message_v2(dc_ui_t* ui, dc_arena_t* arena)` | UI builder and arena | `dc_status_t` | Begin a zero-malloc Components V2 message payload (`IS_COMPONENTS_V2`) |
+| `dc_ui_begin_interaction_v2(dc_ui_t* ui, dc_arena_t* arena, int callback_type, int ephemeral)` | UI builder, arena, callback type (`4` or `7`), ephemeral flag | `dc_status_t` | Begin a Components V2 interaction callback payload |
+| `dc_ui_begin_modal(dc_ui_t* ui, dc_arena_t* arena, const char* custom_id, const char* title)` | UI builder, arena, modal custom ID, modal title | `dc_status_t` | Begin a Modal V2 interaction response (`type: 9`) |
+| `dc_ui_add_flags(dc_ui_t* ui, uint64_t flags)` | UI builder and extra message flags | `dc_status_t` | OR additional Discord message flags onto a message/interaction payload |
+| `dc_ui_add_upload(dc_ui_t* ui, uint32_t id, const char* filename, const char* description)` | UI builder, upload ID, filename, optional description | `dc_status_t` | Append multipart attachment metadata for `attachment://` references |
+| `dc_ui_text(dc_ui_t* ui, const char* markdown)` | UI builder and markdown text | `dc_status_t` | Emit a `Text Display` (`type: 10`) enforcing the 4,000-char aggregate cap |
+| `dc_ui_separator(dc_ui_t* ui, int divider, int spacing)` | UI builder, divider flag, spacing (`1` or `2`) | `dc_status_t` | Emit a `Separator` (`type: 14`) |
+| `dc_ui_file(dc_ui_t* ui, const char* attachment_url, int spoiler)` | UI builder, `attachment://` URL, spoiler flag | `dc_status_t` | Emit a `File` (`type: 13`) component |
+| `dc_ui_container_begin(dc_ui_t* ui, int has_accent, uint32_t accent_rgb, int spoiler)` | UI builder, accent flag, RGB color, spoiler flag | `dc_status_t` | Begin a top-level `Container` (`type: 17`, forbids nested containers) |
+| `dc_ui_container_end(dc_ui_t* ui)` | UI builder | `dc_status_t` | Close the active `Container` scope |
+| `dc_ui_section_begin(dc_ui_t* ui)` | UI builder | `dc_status_t` | Begin a `Section` (`type: 9`) holding 1-3 text displays + accessory |
+| `dc_ui_section_thumbnail(dc_ui_t* ui, const char* media_url, const char* description, int spoiler)` | UI builder, URL, optional alt text, spoiler flag | `dc_status_t` | Attach a `Thumbnail` (`type: 11`) accessory to the active `Section` |
+| `dc_ui_section_button(dc_ui_t* ui, dc_button_style_t style, const char* label, const char* custom_id, int disabled)` | UI builder, style, label, custom ID, disabled flag | `dc_status_t` | Attach an interactive `Button` (`type: 2`) accessory to the active `Section` |
+| `dc_ui_section_link_button(dc_ui_t* ui, const char* label, const char* url, int disabled)` | UI builder, label, URL, disabled flag | `dc_status_t` | Attach a link `Button` (`style: 5`) accessory to the active `Section` |
+| `dc_ui_section_end(dc_ui_t* ui)` | UI builder | `dc_status_t` | Validate and close the active `Section` scope |
+| `dc_ui_gallery_begin(dc_ui_t* ui)` | UI builder | `dc_status_t` | Begin a `Media Gallery` (`type: 12`, 1-10 items) |
+| `dc_ui_gallery_item(dc_ui_t* ui, const char* media_url, const char* description, int spoiler)` | UI builder, URL, optional alt text, spoiler flag | `dc_status_t` | Append a media item to the active `Media Gallery` |
+| `dc_ui_gallery_end(dc_ui_t* ui)` | UI builder | `dc_status_t` | Validate and close the active `Media Gallery` scope |
+| `dc_ui_action_row_begin(dc_ui_t* ui)` | UI builder | `dc_status_t` | Begin an `Action Row` (`type: 1`) |
+| `dc_ui_action_row_end(dc_ui_t* ui)` | UI builder | `dc_status_t` | Validate and close the active `Action Row` scope |
+| `dc_ui_button(dc_ui_t* ui, dc_button_style_t style, const char* label, const char* custom_id, int disabled)` | UI builder, style, label, custom ID, disabled flag | `dc_status_t` | Emit an interactive `Button` (`type: 2`) inside an `Action Row` |
+| `dc_ui_link_button(dc_ui_t* ui, const char* label, const char* url, int disabled)` | UI builder, label, URL, disabled flag | `dc_status_t` | Emit a link `Button` (`style: 5`) inside an `Action Row` |
+| `dc_ui_premium_button(dc_ui_t* ui, dc_snowflake_t sku_id, int disabled)` | UI builder, SKU snowflake, disabled flag | `dc_status_t` | Emit a premium SKU `Button` (`style: 6`) inside an `Action Row` |
+| `dc_ui_string_select_begin(dc_ui_t* ui, const char* custom_id, const char* placeholder, int min_values, int max_values, int disabled)` | UI builder, custom ID, placeholder, min/max values, disabled | `dc_status_t` | Begin a `String Select` (`type: 3`) in an `Action Row` or Modal `Label` |
+| `dc_ui_select_option(dc_ui_t* ui, const char* label, const char* value, const char* description, int is_default)` | UI builder, label, value, optional description, default flag | `dc_status_t` | Append an option to the active `String Select` |
+| `dc_ui_string_select_end(dc_ui_t* ui)` | UI builder | `dc_status_t` | Validate and close the active `String Select` scope |
+| `dc_ui_auto_select(dc_ui_t* ui, dc_component_type_t select_type, const char* custom_id, const char* placeholder, int min_values, int max_values, int disabled)` | UI builder, select type (`5..8`), custom ID, placeholder, min/max, disabled | `dc_status_t` | Emit a User, Role, Mentionable, or Channel Select menu |
+| `dc_ui_label_begin(dc_ui_t* ui, const char* label, const char* description)` | UI builder, label text, optional description | `dc_status_t` | Begin a Modal `Label` (`type: 18`) wrapper |
+| `dc_ui_label_end(dc_ui_t* ui)` | UI builder | `dc_status_t` | Validate and close the active Modal `Label` scope |
+| `dc_ui_text_input(dc_ui_t* ui, const char* custom_id, dc_text_input_style_t style, const char* placeholder, const char* value, int min_len, int max_len, int required)` | UI builder, custom ID, style, placeholder, default value, length bounds, required | `dc_status_t` | Emit a Modal `Text Input` (`type: 4`) inside a `Label` |
+| `dc_ui_file_upload(dc_ui_t* ui, const char* custom_id, int min_values, int max_values, int required)` | UI builder, custom ID, min/max files, required | `dc_status_t` | Emit a Modal `File Upload` (`type: 19`) inside a `Label` |
+| `dc_ui_radio_group_begin(dc_ui_t* ui, const char* custom_id, int required)` | UI builder, custom ID, required flag | `dc_status_t` | Begin a Modal `Radio Group` (`type: 21`) inside a `Label` |
+| `dc_ui_checkbox_group_begin(dc_ui_t* ui, const char* custom_id, int min_values, int max_values, int required)` | UI builder, custom ID, min/max selections, required | `dc_status_t` | Begin a Modal `Checkbox Group` (`type: 22`) inside a `Label` |
+| `dc_ui_choice_option(dc_ui_t* ui, const char* label, const char* value, const char* description, int is_default)` | UI builder, label, value, optional description, default flag | `dc_status_t` | Append a choice to the active `Radio Group` or `Checkbox Group` |
+| `dc_ui_radio_group_end(dc_ui_t* ui)` | UI builder | `dc_status_t` | Validate and close the active `Radio Group` scope |
+| `dc_ui_checkbox_group_end(dc_ui_t* ui)` | UI builder | `dc_status_t` | Validate and close the active `Checkbox Group` scope |
+| `dc_ui_checkbox(dc_ui_t* ui, const char* custom_id, int default_checked)` | UI builder, custom ID, default checked flag | `dc_status_t` | Emit a standalone Modal `Checkbox` (`type: 23`) inside a `Label` |
+| `dc_ui_status(const dc_ui_t* ui)` | UI builder | `dc_status_t` | Query sticky builder validation/allocation status |
+| `dc_ui_finish(dc_ui_t* ui, dc_slice_t* out_json)` | UI builder and output arena slice | `dc_status_t` | Finalize and emit compact Discord wire JSON directly into the arena |
 
 ### Status Codes
 

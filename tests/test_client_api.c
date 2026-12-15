@@ -144,7 +144,7 @@ static void test_client_symbol_surface(void) {
     TEST_ASSERT((&dc_client_get_webhook_json) != NULL, "symbol dc_client_get_webhook_json");
     TEST_ASSERT((&dc_client_get_webhook_message_json) != NULL, "symbol dc_client_get_webhook_message_json");
     TEST_ASSERT((&dc_client_get_webhook_with_token_json) != NULL, "symbol dc_client_get_webhook_with_token_json");
-    TEST_ASSERT((&dc_client_init) != NULL, "symbol dc_client_init");
+    TEST_ASSERT((&dc_client_create) != NULL, "symbol dc_client_create");
     TEST_ASSERT((&dc_client_interaction_callback_json) != NULL, "symbol dc_client_interaction_callback_json");
     TEST_ASSERT((&dc_client_interaction_create_followup_message) != NULL, "symbol dc_client_interaction_create_followup_message");
     TEST_ASSERT((&dc_client_interaction_create_followup_message_json) != NULL, "symbol dc_client_interaction_create_followup_message_json");
@@ -222,7 +222,7 @@ static void test_client_symbol_surface(void) {
     TEST_ASSERT((&dc_client_search_guild_members_json) != NULL, "symbol dc_client_search_guild_members_json");
     TEST_ASSERT((&dc_client_send_soundboard_sound_json) != NULL, "symbol dc_client_send_soundboard_sound_json");
     TEST_ASSERT((&dc_client_set_logger) != NULL, "symbol dc_client_set_logger");
-    TEST_ASSERT((&dc_client_shutdown) != NULL, "symbol dc_client_shutdown");
+    TEST_ASSERT((&dc_client_free) != NULL, "symbol dc_client_free");
     TEST_ASSERT((&dc_client_start) != NULL, "symbol dc_client_start");
     TEST_ASSERT((&dc_client_start_forum_or_media_thread_json) != NULL, "symbol dc_client_start_forum_or_media_thread_json");
     TEST_ASSERT((&dc_client_start_thread_from_message_json) != NULL, "symbol dc_client_start_thread_from_message_json");
@@ -285,11 +285,6 @@ static void test_client_config_and_lifecycle(void) {
                     "process before connect accepted status");
     }
     TEST_ASSERT_EQ(DC_OK, dc_client_stop(client), "stop disconnected client ok");
-    dc_client_shutdown(client);
-
-    client = NULL;
-    TEST_ASSERT_EQ(DC_OK, dc_client_init(&cfg, &client), "client_init alias ok");
-    TEST_ASSERT_NOT_NULL(client, "client_init output non-null");
     dc_client_free(client);
 }
 

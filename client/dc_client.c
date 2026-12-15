@@ -832,10 +832,6 @@ dc_status_t dc_client_create(const dc_client_config_t* config, dc_client_t** cli
     return DC_OK;
 }
 
-dc_status_t dc_client_init(const dc_client_config_t* config, dc_client_t** client) {
-    return dc_client_create(config, client);
-}
-
 void dc_client_free(dc_client_t* client) {
     if (!client) return;
     if (client->gateway) {
@@ -847,10 +843,6 @@ void dc_client_free(dc_client_t* client) {
         client->rest = NULL;
     }
     dc_free(client);
-}
-
-void dc_client_shutdown(dc_client_t* client) {
-    dc_client_free(client);
 }
 
 void dc_client_set_logger(dc_client_t* client, dc_log_callback_t callback, void* user_data, dc_log_level_t level) {
@@ -1495,6 +1487,17 @@ dc_status_t dc_client_create_message_payload(dc_client_t* client,
     }
     dc_string_free(&json_body);
     return st;
+}
+
+dc_status_t dc_client_create_message_ui(dc_client_t* client,
+                                        dc_snowflake_t channel_id,
+                                        dc_ui_t* ui,
+                                        dc_snowflake_t* message_id) {
+    if (!client || !ui) return DC_ERROR_NULL_POINTER;
+    dc_slice_t wire = DC_SLICE_EMPTY;
+    dc_status_t st = dc_ui_finish(ui, &wire);
+    if (st != DC_OK) return st;
+    return dc_client_create_message_json(client, channel_id, wire.data, message_id);
 }
 
 dc_status_t dc_client_create_message_multipart(

@@ -35,6 +35,9 @@
 #include "json/dc_json.h"
 #include "http/dc_ratelimit.h"
 #include "gw/dc_gateway_fsm.h"
+#include "client/dc_components_v2.h"
+#include "client/dc_message_payload.h"
+#include "client/dc_ui.h"
 #include <stdatomic.h>
 
 static volatile uint64_t g_bench_sink = 0;
@@ -575,6 +578,75 @@ static bench_result_t run_multicore_discord_bench(const char* name, uint32_t wor
     return res;
 }
 
+/* ---- 8. Components V2 Builder: Legacy dc_message_payload_t vs Arena dc_ui_t ---- */
+
+static void bm_components_v2_legacy_payload(size_t iters) {
+    dc_string_t out;
+    (void)dc_string_init(&out);
+    uint64_t acc = 0;
+    for (size_t i = 0; i < iters; i++) {
+        dc_message_payload_t payload;
+        dc_component_t heading, container, section, stext, thumb, sep, row, b1, b2;
+        (void)dc_message_payload_init_components_v2(&payload);
+        (void)dc_component_v2_text_display_init(&heading, "# FishyDsLib Status");
+        (void)dc_message_payload_add_component_move(&payload, &heading);
+
+        (void)dc_component_v2_container_init(&container);
+        (void)dc_component_v2_set_accent_color(&container, 0x5865F2u);
+        (void)dc_component_v2_section_init(&section);
+        (void)dc_component_v2_text_display_init(&stext, "20 cores online at 20M events/sec");
+        (void)dc_component_v2_add_child_move(&section, &stext);
+        (void)dc_component_v2_thumbnail_init(&thumb, "https://cdn.example.test/icon.png");
+        (void)dc_component_v2_set_accessory_move(&section, &thumb);
+        (void)dc_component_v2_add_child_move(&container, &section);
+
+        (void)dc_component_v2_separator_init(&sep, 1, 1);
+        (void)dc_component_v2_add_child_move(&container, &sep);
+
+        (void)dc_component_v2_action_row_init(&row);
+        (void)dc_component_v2_button_init(&b1, DC_BUTTON_STYLE_PRIMARY, "Refresh", "dash:refresh");
+        (void)dc_component_v2_add_child_move(&row, &b1);
+        (void)dc_component_v2_link_button_init(&b2, "Docs", "https://discord.com/developers");
+        (void)dc_component_v2_add_child_move(&row, &b2);
+        (void)dc_component_v2_add_child_move(&container, &row);
+
+        (void)dc_message_payload_add_component_move(&payload, &container);
+        (void)dc_message_payload_to_json(&payload, &out);
+        acc += dc_string_length(&out);
+        dc_message_payload_free(&payload);
+    }
+    dc_string_free(&out);
+    g_bench_sink ^= acc;
+}
+
+static void bm_components_v2_arena_ui(size_t iters) {
+    dc_arena_t arena;
+    (void)dc_arena_init(&arena, 16384u);
+    uint64_t acc = 0;
+    for (size_t i = 0; i < iters; i++) {
+        dc_arena_reset(&arena);
+        dc_ui_t ui;
+        dc_ui_begin_message_v2(&ui, &arena);
+        dc_ui_text(&ui, "# FishyDsLib Status");
+        dc_ui_container_begin(&ui, 1, 0x5865F2u, 0);
+            dc_ui_section_begin(&ui);
+                dc_ui_text(&ui, "20 cores online at 20M events/sec");
+                dc_ui_section_thumbnail(&ui, "https://cdn.example.test/icon.png", NULL, 0);
+            dc_ui_section_end(&ui);
+            dc_ui_separator(&ui, 1, 1);
+            dc_ui_action_row_begin(&ui);
+                dc_ui_button(&ui, DC_BUTTON_STYLE_PRIMARY, "Refresh", "dash:refresh", 0);
+                dc_ui_link_button(&ui, "Docs", "https://discord.com/developers", 0);
+            dc_ui_action_row_end(&ui);
+        dc_ui_container_end(&ui);
+        dc_slice_t wire = DC_SLICE_EMPTY;
+        (void)dc_ui_finish(&ui, &wire);
+        acc += wire.len;
+    }
+    dc_arena_free(&arena);
+    g_bench_sink ^= acc;
+}
+
 int main(void) {
     for (size_t i = 0; i < 64u; i++) {
         (void)dc_snowflake_to_cstr(175928847299117063ULL + (uint64_t)i * 4194305ULL,
@@ -653,6 +725,11 @@ int main(void) {
     (void)snprintf(mc_label, sizeof(mc_label), "Discord MESSAGE_CREATE pipeline (%u cores)", hw_cores);
     bench_result_t mc_all = run_multicore_discord_bench(mc_label, hw_cores, 262144u);
     print_speedup("multi-core vs 1-core scaling", mc_1core, mc_all);
+
+    printf("\n[8] Discord Components V2 Card Build + Validate + Wire JSON Serialize\n");
+    bench_result_t ui_old = run_bench("Components V2 card (legacy dc_component_t)", bm_components_v2_legacy_payload, 50000u, 0u);
+    bench_result_t ui_v2  = run_bench("Components V2 card (zero-malloc dc_ui_t)", bm_components_v2_arena_ui, 500000u, 0u);
+    print_speedup("zero-malloc dc_ui_t vs legacy payload", ui_old, ui_v2);
 
     printf("\n==================================================================================\n");
     printf(" Sink checksum: 0x%016llx\n", (unsigned long long)g_bench_sink);

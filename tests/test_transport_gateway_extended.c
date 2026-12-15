@@ -3090,7 +3090,6 @@ static void test_gateway_event_parser_null_and_malformed_guards(void) {
     dc_gateway_guild_create_t guild_create;
     dc_guild_t guild;
     dc_gateway_guild_delete_t guild_delete;
-    dc_message_t message;
     dc_gateway_message_create_t full_message;
     dc_gateway_message_update_t message_update;
     dc_gateway_message_delete_t message_delete;
@@ -3120,8 +3119,6 @@ static void test_gateway_event_parser_null_and_malformed_guards(void) {
                            "gateway GUILD_UPDATE parser");
     TEST_EVENT_NULL_GUARDS(dc_gateway_event_parse_guild_delete, &guild_delete,
                            "gateway GUILD_DELETE parser");
-    TEST_EVENT_NULL_GUARDS(dc_gateway_event_parse_message_create, &message,
-                           "gateway MESSAGE_CREATE parser");
     TEST_EVENT_NULL_GUARDS(dc_gateway_event_parse_message_create_full,
                            &full_message,
                            "gateway full MESSAGE_CREATE parser");
@@ -3177,7 +3174,6 @@ static void test_gateway_event_parser_representative_payloads(void) {
     dc_gateway_guild_create_t guild_create;
     dc_guild_t guild;
     dc_gateway_guild_delete_t guild_delete;
-    dc_message_t legacy_message;
     dc_gateway_message_create_t message;
     dc_gateway_message_update_t update;
     dc_gateway_message_delete_t message_delete;
@@ -3223,14 +3219,6 @@ static void test_gateway_event_parser_representative_payloads(void) {
     TEST_ASSERT_EQ(1, guild_delete.unavailable.value,
                    "gateway GUILD_DELETE stores unavailable true");
     dc_gateway_guild_delete_free(&guild_delete);
-
-    TEST_ASSERT_EQ(DC_OK,
-                   dc_gateway_event_parse_message_create(message_json,
-                                                         &legacy_message),
-                   "gateway legacy MESSAGE_CREATE accepts representative payload");
-    TEST_ASSERT_EQ((dc_snowflake_t)9001, legacy_message.id,
-                   "gateway legacy MESSAGE_CREATE stores message id");
-    dc_message_free(&legacy_message);
 
     TEST_ASSERT_EQ(DC_OK,
                    dc_gateway_event_parse_message_create_full(message_json,

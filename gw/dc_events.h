@@ -141,12 +141,6 @@ dc_status_t dc_gateway_event_parse_message_create_full(const char* event_data,
                                                         dc_gateway_message_create_t* msg);
 
 /**
- * @brief Parse MESSAGE_CREATE event (legacy, message-only)
- * @deprecated Use dc_gateway_event_parse_message_create_full for guild_id and member
- */
-dc_status_t dc_gateway_event_parse_message_create(const char* event_data, dc_message_t* message);
-
-/**
  * @brief Gateway MESSAGE_UPDATE event data
  *
  * MESSAGE_UPDATE payloads may be partial. This model captures the stable identifiers,

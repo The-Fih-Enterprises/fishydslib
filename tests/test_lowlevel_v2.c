@@ -19,8 +19,12 @@
 #include "gw/dc_gateway.h"
 #include "gw/dc_gateway_fsm.h"
 #include "gw/dc_shard_manager.h"
+#include "client/dc_ui.h"
+#include "client/dc_components_v2.h"
+#include "client/dc_message_payload.h"
 #include <stdatomic.h>
 #include <string.h>
+#include <yyjson.h>
 
 static int test_slice_and_arena(void) {
     TEST_SUITE_BEGIN("Low-Level Slice & Arena Tests");
@@ -441,6 +445,129 @@ static int test_spsc_runtime_and_async_rest(void) {
     TEST_SUITE_END("Multi-Core SPSC, Runtime & Async REST Tests");
 }
 
+static int test_arena_ui_builder_v2(void) {
+    TEST_SUITE_BEGIN("Zero-Malloc Arena Components V2 & Modal V2 Builder Tests");
+
+    dc_arena_t arena;
+    TEST_ASSERT_EQ(DC_OK, dc_arena_init(&arena, 16384u), "ui arena init");
+
+    /* 1. Rich Components V2 message card */
+    dc_ui_t ui;
+    TEST_ASSERT_EQ(DC_OK, dc_ui_begin_message_v2(&ui, &arena), "ui begin message v2");
+    dc_ui_text(&ui, "# Server Status");
+    dc_ui_container_begin(&ui, 1, 0x5865F2u, 0);
+        dc_ui_section_begin(&ui);
+            dc_ui_text(&ui, "All 20 CPU cores healthy.");
+            dc_ui_section_thumbnail(&ui, "https://cdn.example.test/icon.png", "Status icon", 0);
+        dc_ui_section_end(&ui);
+        dc_ui_separator(&ui, 1, 1);
+        dc_ui_gallery_begin(&ui);
+            dc_ui_gallery_item(&ui, "attachment://chart.png", "Throughput", 0);
+        dc_ui_gallery_end(&ui);
+        dc_ui_file(&ui, "attachment://report.txt", 0);
+        dc_ui_action_row_begin(&ui);
+            dc_ui_button(&ui, DC_BUTTON_STYLE_PRIMARY, "Refresh", "dash:refresh", 0);
+            dc_ui_link_button(&ui, "Docs", "https://discord.com/developers", 0);
+            dc_ui_premium_button(&ui, 123456789012345678ULL, 0);
+        dc_ui_action_row_end(&ui);
+    dc_ui_container_end(&ui);
+    dc_ui_add_upload(&ui, 0u, "chart.png", "Throughput chart");
+    dc_ui_add_upload(&ui, 1u, "report.txt", NULL);
+
+    dc_slice_t wire = DC_SLICE_EMPTY;
+    TEST_ASSERT_EQ(DC_OK, dc_ui_finish(&ui, &wire), "ui finish message v2");
+    TEST_ASSERT(wire.len > 0u, "wire json non-empty");
+
+    dc_json_doc_t doc;
+    TEST_ASSERT_EQ(DC_OK, dc_json_parse_arena(wire.data, wire.len, &arena, &doc), "parse ui wire json");
+    TEST_ASSERT_EQ(32768, yyjson_get_int(yyjson_obj_get(doc.root, "flags")), "IS_COMPONENTS_V2 flag set");
+    TEST_ASSERT_EQ(2u, yyjson_arr_size(yyjson_obj_get(doc.root, "components")), "2 top-level components");
+    TEST_ASSERT_EQ(2u, yyjson_arr_size(yyjson_obj_get(doc.root, "attachments")), "2 uploads serialized");
+
+    /* 2. Interaction V2 ephemeral response with String Select + Auto Select */
+    dc_arena_reset(&arena);
+    TEST_ASSERT_EQ(DC_OK, dc_ui_begin_interaction_v2(&ui, &arena, 4, 1), "ui begin interaction v2");
+    dc_ui_action_row_begin(&ui);
+        dc_ui_string_select_begin(&ui, "role:pick", "Select a role", 1, 2, 0);
+            dc_ui_select_option(&ui, "Developer", "dev", "Core dev", 1);
+            dc_ui_select_option(&ui, "Tester", "qa", NULL, 0);
+        dc_ui_string_select_end(&ui);
+    dc_ui_action_row_end(&ui);
+    dc_ui_action_row_begin(&ui);
+        dc_ui_auto_select(&ui, DC_COMPONENT_TYPE_USER_SELECT, "user:pick", "Pick user", 1, 1, 0);
+    dc_ui_action_row_end(&ui);
+    TEST_ASSERT_EQ(DC_OK, dc_ui_finish(&ui, &wire), "ui finish interaction v2");
+    TEST_ASSERT_EQ(DC_OK, dc_json_parse_arena(wire.data, wire.len, &arena, &doc), "parse interaction json");
+    TEST_ASSERT_EQ(4, yyjson_get_int(yyjson_obj_get(doc.root, "type")), "callback type 4");
+    yyjson_val* idata = yyjson_obj_get(doc.root, "data");
+    TEST_ASSERT_EQ(32768 + 64, yyjson_get_int(yyjson_obj_get(idata, "flags")), "V2 + EPHEMERAL flags");
+
+    /* 3. Modal V2 with all new Discord modal types (18, 4, 19, 21, 22, 23) */
+    dc_arena_reset(&arena);
+    TEST_ASSERT_EQ(DC_OK, dc_ui_begin_modal(&ui, &arena, "modal:feedback", "Feedback Form"), "ui begin modal");
+    dc_ui_label_begin(&ui, "Summary", "Tell us what you think");
+        dc_ui_text_input(&ui, "f:summary", DC_TEXT_INPUT_STYLE_PARAGRAPH, "Details...", NULL, 1, 500, 1);
+    dc_ui_label_end(&ui);
+    dc_ui_label_begin(&ui, "Attachments", NULL);
+        dc_ui_file_upload(&ui, "f:files", 0, 3, 0);
+    dc_ui_label_end(&ui);
+    dc_ui_label_begin(&ui, "Rating", NULL);
+        dc_ui_radio_group_begin(&ui, "f:rating", 1);
+            dc_ui_choice_option(&ui, "5 Stars", "5", NULL, 1);
+            dc_ui_choice_option(&ui, "4 Stars", "4", NULL, 0);
+        dc_ui_radio_group_end(&ui);
+    dc_ui_label_end(&ui);
+    dc_ui_label_begin(&ui, "Features", NULL);
+        dc_ui_checkbox_group_begin(&ui, "f:feats", 0, 2, 0);
+            dc_ui_choice_option(&ui, "Speed", "speed", NULL, 1);
+            dc_ui_choice_option(&ui, "Proofs", "proofs", NULL, 0);
+        dc_ui_checkbox_group_end(&ui);
+    dc_ui_label_end(&ui);
+    dc_ui_label_begin(&ui, "Public", NULL);
+        dc_ui_checkbox(&ui, "f:pub", 1);
+    dc_ui_label_end(&ui);
+    TEST_ASSERT_EQ(DC_OK, dc_ui_finish(&ui, &wire), "ui finish modal v2");
+    TEST_ASSERT_EQ(DC_OK, dc_json_parse_arena(wire.data, wire.len, &arena, &doc), "parse modal v2 json");
+    TEST_ASSERT_EQ(9, yyjson_get_int(yyjson_obj_get(doc.root, "type")), "modal callback type 9");
+    TEST_ASSERT_EQ(5u, yyjson_arr_size(yyjson_obj_get(yyjson_obj_get(doc.root, "data"), "components")), "5 modal labels");
+
+    /* 4. Spec guardrails: nested container, duplicate custom_id, >4000 text chars */
+    dc_arena_reset(&arena);
+    dc_ui_begin_message_v2(&ui, &arena);
+    dc_ui_container_begin(&ui, 0, 0, 0);
+        dc_ui_container_begin(&ui, 0, 0, 0); /* forbidden nested container */
+    TEST_ASSERT_EQ(DC_ERROR_INVALID_PARAM, dc_ui_status(&ui), "nested container rejected");
+
+    dc_arena_reset(&arena);
+    dc_ui_begin_message_v2(&ui, &arena);
+    dc_ui_action_row_begin(&ui);
+        dc_ui_button(&ui, DC_BUTTON_STYLE_PRIMARY, "A", "dup:id", 0);
+        dc_ui_button(&ui, DC_BUTTON_STYLE_SECONDARY, "B", "dup:id", 0);
+    TEST_ASSERT_EQ(DC_ERROR_INVALID_PARAM, dc_ui_status(&ui), "duplicate custom_id rejected");
+
+    dc_arena_reset(&arena);
+    char big_text[2100];
+    memset(big_text, 'x', sizeof(big_text) - 1u);
+    big_text[sizeof(big_text) - 1u] = '\0';
+    dc_ui_begin_message_v2(&ui, &arena);
+    TEST_ASSERT_EQ(DC_OK, dc_ui_text(&ui, big_text), "2099 chars accepted");
+    TEST_ASSERT_EQ(DC_ERROR_INVALID_PARAM, dc_ui_text(&ui, big_text), "4198 aggregate chars rejected (>4000)");
+
+    /* 5. Verify dc_message_payload_validate also enforces 4000-char aggregate Text Display cap */
+    dc_message_payload_t mp;
+    dc_component_t td1, td2;
+    TEST_ASSERT_EQ(DC_OK, dc_message_payload_init_components_v2(&mp), "mp init v2");
+    TEST_ASSERT_EQ(DC_OK, dc_component_v2_text_display_init(&td1, big_text), "td1 init");
+    TEST_ASSERT_EQ(DC_OK, dc_component_v2_text_display_init(&td2, big_text), "td2 init");
+    TEST_ASSERT_EQ(DC_OK, dc_message_payload_add_component_move(&mp, &td1), "mp add td1");
+    TEST_ASSERT_EQ(DC_OK, dc_message_payload_add_component_move(&mp, &td2), "mp add td2");
+    TEST_ASSERT_EQ(DC_ERROR_INVALID_PARAM, dc_message_payload_validate(&mp), "mp rejects >4000 aggregate V2 chars");
+    dc_message_payload_free(&mp);
+
+    dc_arena_free(&arena);
+    TEST_SUITE_END("Zero-Malloc Arena Components V2 & Modal V2 Builder Tests");
+}
+
 int main(void) {
     int failures = 0;
     failures += test_slice_and_arena();
@@ -448,5 +575,6 @@ int main(void) {
     failures += test_snowflake_and_arena_json();
     failures += test_ratelimit_pool_gw_fsm_and_shards();
     failures += test_spsc_runtime_and_async_rest();
+    failures += test_arena_ui_builder_v2();
     return failures == 0 ? 0 : 1;
 }

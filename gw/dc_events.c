@@ -1024,33 +1024,6 @@ fail:
     return st;
 }
 
-/* MESSAGE_CREATE event */
-
-dc_status_t dc_gateway_event_parse_message_create(const char* event_data, dc_message_t* message) {
-    if (!event_data || !message) return DC_ERROR_NULL_POINTER;
-
-    dc_json_doc_t doc;
-    dc_status_t st = dc_json_parse(event_data, &doc);
-    if (st != DC_OK) return st;
-
-    dc_message_t tmp;
-    st = dc_message_init(&tmp);
-    if (st != DC_OK) {
-        dc_json_doc_free(&doc);
-        return st;
-    }
-
-    st = dc_json_model_message_from_val(doc.root, &tmp);
-    dc_json_doc_free(&doc);
-    if (st != DC_OK) {
-        dc_message_free(&tmp);
-        return st;
-    }
-
-    *message = tmp;
-    return DC_OK;
-}
-
 /* MESSAGE_CREATE full (with gateway-specific fields) */
 
 dc_status_t dc_gateway_message_create_init(dc_gateway_message_create_t* msg) {

@@ -122,24 +122,23 @@ private def verifyUpperLevelLeanApi : IO Bool := do
     IO.eprintln "FAIL Discord.Snowflake.parse?"
     ok := false
 
-  -- Components V2 validation checks
-  let badV2 : Discord.MessagePayload :=
-    { content := some "legacy text", componentsV2 := [.textDisplay "hello"] }
-  match badV2.validate with
+  -- Components V2 validation checks (canonical MessageV2 API)
+  let emptyV2 : Discord.MessageV2 := { nodes := [] }
+  match emptyV2.validate with
   | .error .invalidParam => pure ()
   | _ =>
-    IO.eprintln "FAIL Components V2 should reject non-empty legacy content"
+    IO.eprintln "FAIL MessageV2 should reject empty node list"
     ok := false
 
-  let goodV2 : Discord.MessagePayload :=
-    { componentsV2 := [.container none [.textDisplay "FishyDsLib Lean 4"]] }
+  let goodV2 : Discord.MessageV2 :=
+    { nodes := [.container none false [.textDisplay "FishyDsLib Lean 4"]] }
   match goodV2.validate with
   | .ok validated =>
-    if (validated.flags &&& Discord.msgFlagIsComponentsV2) == 0 then
-      IO.eprintln "FAIL Components V2 did not set IS_COMPONENTS_V2 flag"
+    if (validated.effectiveFlags &&& Discord.msgFlagIsComponentsV2) == 0 then
+      IO.eprintln "FAIL MessageV2 did not set IS_COMPONENTS_V2 flag"
       ok := false
   | .error _ =>
-    IO.eprintln "FAIL valid Components V2 rejected"
+    IO.eprintln "FAIL valid MessageV2 rejected"
     ok := false
 
   -- Live GC-finalized C FFI handles: RestRateLimiter & GatewaySession
@@ -244,15 +243,68 @@ private def verifyAsyncMultiCoreAndBot : IO Bool := do
     IO.eprintln s!"FAIL Bot.dispatchBatchParallel: processed={processed} handled={handledCount}"
     ok := false
 
-  -- Validated Components V2 send through Bot
-  let outcome ← bot.prepareSendMessage ⟨2000000⟩ { componentsV2 := [.textDisplay "Multi-core Lean Bot!"] } 10000
-  match outcome with
-  | .readyToDispatch _ validated =>
-    if (validated.flags &&& Discord.msgFlagIsComponentsV2) == 0 then
-      IO.eprintln "FAIL Bot.prepareSendMessage missing Components V2 flag"
+  -- 5. Full Declarative Components V2, Modals V2, Slash Commands & Interaction Router DX
+  let dashboard : Discord.MessageV2 := {
+    nodes := [
+      .container (accentColor := some 0x5865F2) false [
+        .section ["## FishyDsLib Multi-Core Dashboard", "All 20 hardware cores online!"]
+                 (.button (.primary "Refresh" "dash:refresh")),
+        .separator true .small,
+        .mediaGallery [⟨"attachment://perf.png", some "Throughput chart", false⟩],
+        .actionRow (.buttons [.link "Discord Docs" "https://discord.com/developers",
+                              .success "Deploy" "dash:deploy"])
+      ]
+    ]
+  }
+  let v2Outcome ← bot.prepareSendV2 ⟨2000000⟩ dashboard 10000
+  match v2Outcome with
+  | .ready _ wireJson =>
+    if !(wireJson.startsWith "{\"flags\":32768") then
+      IO.eprintln s!"FAIL MessageV2 wireJson missing flags=32768: {wireJson}"
       ok := false
   | other =>
-    IO.eprintln s!"FAIL Bot.prepareSendMessage unexpected outcome: {repr other}"
+    IO.eprintln s!"FAIL prepareSendV2 unexpected: {repr other}"
+    ok := false
+
+  -- Slash command + Modal V2 (Label 18, TextInput 4, FileUpload 19, RadioGroup 21, Checkbox 23)
+  let slashCmd : Discord.SlashCommand := {
+    name := "feedback"
+    description := "Open the Components V2 feedback modal"
+    options := [.string "topic" "Feedback topic" (required := true)]
+  }
+  if slashCmd.validate.isOk == false then
+    IO.eprintln "FAIL SlashCommand.validate"
+    ok := false
+
+  let feedbackModal : Discord.ModalV2 := {
+    customId := "feedback:submit"
+    title := "Send Feedback"
+    entries := [
+      .label "Summary" (some "Describe your experience") (.textInput "summary" .paragraph (maxLength := some 500)),
+      .label "Rating" none (.radioGroup "rating" [⟨"Great", "5", none, true⟩, ⟨"Good", "4", none, false⟩]),
+      .label "Logs" (some "Attach diagnostics") (.fileUpload "logs" 0 2 false),
+      .label "Public" none (.checkbox "allow_public" true)
+    ]
+  }
+  if feedbackModal.validate.isOk == false then
+    IO.eprintln "FAIL ModalV2.validate"
+    ok := false
+
+  -- Ergonomic Command & Button Prefix Routing across all cores
+  let routedBot := bot
+    |>.command "feedback" (fun ctx => do let _ ← ctx.showModal feedbackModal)
+    |>.onButton "dash:" (fun ctx => do let _ ← ctx.replyEphemeralV2 [.text "Refreshed!"])
+
+  let interEvents : Array Discord.GatewayEvent := #[
+    .interactionCreate { id := ⟨9001⟩, channelId := ⟨2000000⟩, guildId := some ⟨1000000⟩,
+                         token := "tok1", kind := .applicationCommand, commandName := some "feedback" },
+    .interactionCreate { id := ⟨9002⟩, channelId := ⟨2000001⟩, guildId := some ⟨1000001⟩,
+                         token := "tok2", kind := .button, customId := some "dash:refresh" }
+  ]
+  let interHandled ← routedBot.dispatchBatchParallel interEvents
+  let responses ← routedBot.outbox.get
+  if interHandled != 2 || responses.size != 2 then
+    IO.eprintln s!"FAIL routedBot interaction dispatch: handled={interHandled} responses={responses.size}"
     ok := false
 
   IO.println s!"INFO: Multi-core runtime verified on {wc} hardware cores (C worker bitmask=0x{String.ofList (Nat.toDigits 16 workerMask.toNat)})"

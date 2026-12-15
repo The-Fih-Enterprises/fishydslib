@@ -10,6 +10,8 @@ import FishyDsLib.Concurrency
 import FishyDsLib.FFI
 import FishyDsLib.Discord
 import FishyDsLib.Models
+import FishyDsLib.ComponentsV2
+import FishyDsLib.Commands
 import FishyDsLib.Rest
 import FishyDsLib.Gateway
 import FishyDsLib.Async
