@@ -6,7 +6,9 @@
 #include "dc_http.h"
 #include "http/dc_http_compliance.h"
 #include "core/dc_alloc.h"
+#include "core/dc_platform.h"
 #include <curl/curl.h>
+#include <stdatomic.h>
 #include <string.h>
 #include <ctype.h>
 
@@ -14,25 +16,35 @@ struct dc_http_client {
     CURL* curl;
 };
 
+#if defined(_WIN32)
+static SRWLOCK g_curl_init_lock = SRWLOCK_INIT;
+#else
+static pthread_mutex_t g_curl_init_lock = PTHREAD_MUTEX_INITIALIZER;
+#endif
 static int g_curl_refcount = 0;
 
 static dc_status_t dc_curl_global_acquire(void) {
+    dc_platform_mutex_lock(&g_curl_init_lock);
     if (g_curl_refcount == 0) {
         if (curl_global_init((long)CURL_GLOBAL_DEFAULT) != 0) {
+            dc_platform_mutex_unlock(&g_curl_init_lock);
             return DC_ERROR_NETWORK;
         }
     }
     g_curl_refcount++;
+    dc_platform_mutex_unlock(&g_curl_init_lock);
     return DC_OK;
 }
 
 static void dc_curl_global_release(void) {
+    dc_platform_mutex_lock(&g_curl_init_lock);
     if (g_curl_refcount > 0) {
         g_curl_refcount--;
         if (g_curl_refcount == 0) {
             curl_global_cleanup();
         }
     }
+    dc_platform_mutex_unlock(&g_curl_init_lock);
 }
 
 static int dc_ascii_tolower_int(int c) {

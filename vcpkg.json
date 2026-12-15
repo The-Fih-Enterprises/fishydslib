@@ -10,12 +10,6 @@
     "zstd"
   ],
   "features": {
-    "glib-alloc": {
-      "description": "Install GLib for FISHYDS_USE_GLIB_ALLOC builds",
-      "dependencies": [
-        "glib"
-      ]
-    },
     "benchmarks": {
       "description": "Install Google Benchmark for FISHYDS_ENABLE_BENCHMARKS builds",
       "dependencies": [

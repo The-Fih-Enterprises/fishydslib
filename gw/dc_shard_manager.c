@@ -26,16 +26,67 @@ struct dc_shard_manager {
     dc_shard_event_callback_t event_callback;
     dc_shard_state_callback_t state_callback;
     void* user_data;
+    dc_runtime_t* runtime;
     int running;
     uint64_t next_bucket_start_ms;
     uint32_t bucket_cursor;
 };
+
+typedef struct {
+    dc_shard_event_callback_t callback;
+    void* user_data;
+    uint32_t shard_id;
+    char* event_name;
+    char* event_data;
+} dc_shard_async_event_t;
+
+static void dc_shard_async_event_worker(void* arg, dc_arena_t* worker_arena, uint32_t worker_id) {
+    (void)worker_arena;
+    (void)worker_id;
+    dc_shard_async_event_t* ev = (dc_shard_async_event_t*)arg;
+    if (!ev) return;
+    if (ev->callback) {
+        ev->callback(ev->shard_id, ev->event_name, ev->event_data, ev->user_data);
+    }
+    dc_free(ev->event_name);
+    dc_free(ev->event_data);
+    dc_free(ev);
+}
 
 static void dc_shard_event_trampoline(const char* event_name,
                                       const char* event_data,
                                       void* userdata) {
     dc_shard_slot_t* slot = (dc_shard_slot_t*)userdata;
     if (!slot || !slot->manager || !slot->manager->event_callback) return;
+
+    if (slot->manager->runtime) {
+        dc_shard_async_event_t* ev = (dc_shard_async_event_t*)dc_calloc(1u, sizeof(dc_shard_async_event_t));
+        if (ev) {
+            ev->callback = slot->manager->event_callback;
+            ev->user_data = slot->manager->user_data;
+            ev->shard_id = slot->shard_id;
+            size_t nlen = event_name ? strlen(event_name) : 0u;
+            size_t dlen = event_data ? strlen(event_data) : 0u;
+            ev->event_name = (char*)dc_alloc(nlen + 1u);
+            ev->event_data = (char*)dc_alloc(dlen + 1u);
+            if (ev->event_name && ev->event_data) {
+                if (nlen > 0u) memcpy(ev->event_name, event_name, nlen);
+                ev->event_name[nlen] = '\0';
+                if (dlen > 0u) memcpy(ev->event_data, event_data, dlen);
+                ev->event_data[dlen] = '\0';
+                if (dc_runtime_submit_sharded(slot->manager->runtime,
+                                              (uint64_t)slot->shard_id,
+                                              dc_shard_async_event_worker,
+                                              ev) == DC_OK) {
+                    return;
+                }
+            }
+            dc_free(ev->event_name);
+            dc_free(ev->event_data);
+            dc_free(ev);
+        }
+    }
+
     slot->manager->event_callback(slot->shard_id, event_name, event_data,
                                   slot->manager->user_data);
 }
@@ -187,4 +238,10 @@ uint32_t dc_shard_manager_count(const dc_shard_manager_t* manager) {
 dc_gateway_client_t* dc_shard_manager_get(dc_shard_manager_t* manager, uint32_t shard_id) {
     if (!manager || shard_id >= manager->shard_count) return NULL;
     return manager->shards[shard_id].client;
+}
+
+dc_status_t dc_shard_manager_set_runtime(dc_shard_manager_t* manager, dc_runtime_t* runtime) {
+    if (!manager) return DC_ERROR_NULL_POINTER;
+    manager->runtime = runtime;
+    return DC_OK;
 }

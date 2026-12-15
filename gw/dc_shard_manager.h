@@ -9,6 +9,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "core/dc_status.h"
+#include "core/dc_runtime.h"
 #include "gw/dc_gateway.h"
 
 #ifdef __cplusplus
@@ -50,6 +51,13 @@ dc_status_t dc_shard_manager_process(dc_shard_manager_t* manager, uint32_t timeo
 
 uint32_t dc_shard_manager_count(const dc_shard_manager_t* manager);
 dc_gateway_client_t* dc_shard_manager_get(dc_shard_manager_t* manager, uint32_t shard_id);
+
+/**
+ * @brief Attach a multi-core `dc_runtime_t` to dispatch incoming gateway events
+ *        off the WebSocket I/O thread with per-shard affinity ordering.
+ *        Pass NULL to revert to synchronous inline callback dispatch.
+ */
+dc_status_t dc_shard_manager_set_runtime(dc_shard_manager_t* manager, dc_runtime_t* runtime);
 
 #ifdef __cplusplus
 }

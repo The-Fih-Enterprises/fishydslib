@@ -8,12 +8,17 @@
 #include <string.h>
 
 #include "core/dc_status.h"
+#include "core/dc_alloc.h"
 #include "core/dc_snowflake.h"
 #include "core/dc_arena.h"
 #include "core/dc_ring.h"
+#include "core/dc_slab.h"
+#include "core/dc_spsc.h"
+#include "core/dc_runtime.h"
 #include "core/dc_slice.h"
 #include "http/dc_ratelimit.h"
 #include "gw/dc_gateway_fsm.h"
+#include <stdatomic.h>
 
 /* ---- Status FFI ---- */
 
@@ -179,6 +184,38 @@ LEAN_EXPORT uint32_t fishyds_ffi_arena_verify_ops(uint32_t block_size, uint32_t 
     return 0u;
 }
 
+/* ---- Slab Pool FFI (conservation + double-free verifier) ---- */
+
+LEAN_EXPORT uint32_t fishyds_ffi_slab_verify_ops(uint32_t item_size, uint32_t capacity) {
+    dc_slab_t slab;
+    if (dc_slab_init(&slab, (size_t)item_size, (size_t)capacity) != DC_OK) return 1u;
+    if (dc_slab_capacity(&slab) != (size_t)capacity) { dc_slab_free(&slab); return 2u; }
+
+    void* first = dc_slab_alloc(&slab);
+    if (!first || !dc_slab_contains(&slab, first)) { dc_slab_free(&slab); return 3u; }
+    if (dc_slab_used(&slab) + dc_slab_available(&slab) != dc_slab_capacity(&slab)) {
+        dc_slab_free(&slab); return 4u;
+    }
+
+    if (dc_slab_release(&slab, first) != DC_OK) { dc_slab_free(&slab); return 5u; }
+    /* Double-free must be rejected deterministically */
+    if (dc_slab_release(&slab, first) != DC_ERROR_INVALID_STATE) { dc_slab_free(&slab); return 6u; }
+
+    /* Exhaust all slots and verify NULL when full */
+    size_t n = 0;
+    while (dc_slab_alloc(&slab) != NULL) n++;
+    if (n != (size_t)capacity || dc_slab_used(&slab) != (size_t)capacity || dc_slab_available(&slab) != 0u) {
+        dc_slab_free(&slab); return 7u;
+    }
+
+    dc_slab_reset(&slab);
+    if (dc_slab_used(&slab) != 0u || dc_slab_available(&slab) != (size_t)capacity) {
+        dc_slab_free(&slab); return 8u;
+    }
+    dc_slab_free(&slab);
+    return 0u;
+}
+
 /* ---- RateLimit Engine FFI (Discord API v10 differential verifier) ---- */
 
 LEAN_EXPORT uint32_t fishyds_ffi_ratelimit_verify_suite(void) {
@@ -281,4 +318,296 @@ LEAN_EXPORT uint32_t fishyds_ffi_gw_fsm_verify_lifecycle(void) {
     if (dc_gw_fsm_on_hello(&fsm, 41250u) != DC_GW_ACTION_FATAL_STOP) return 15u;
 
     return 0u;
+}
+
+/* ---- Fast Slice Hash FFI ---- */
+
+LEAN_EXPORT uint64_t fishyds_ffi_slice_hash_fnv1a(b_lean_obj_arg str) {
+    const char* s = lean_string_cstr(str);
+    size_t len = lean_string_size(str) - 1u;
+    return dc_slice_hash_fnv1a(dc_slice_from_buf(s, len));
+}
+
+/* ---- Persistent GC-Finalized RateLimitEngine External Handle ---- */
+
+static lean_external_class* g_rl_external_class = NULL;
+
+static void fishyds_rl_finalizer(void* ptr) {
+    dc_rl_engine_t* rl = (dc_rl_engine_t*)ptr;
+    if (rl) {
+        dc_rl_engine_free(rl);
+        dc_free(rl);
+    }
+}
+
+static void fishyds_noop_foreach(void* ptr, b_lean_obj_arg f) {
+    (void)ptr;
+    (void)f;
+}
+
+static lean_external_class* fishyds_get_rl_class(void) {
+    if (!g_rl_external_class) {
+        g_rl_external_class = lean_register_external_class(fishyds_rl_finalizer, fishyds_noop_foreach);
+    }
+    return g_rl_external_class;
+}
+
+LEAN_EXPORT lean_obj_res fishyds_ffi_rl_create(
+    uint32_t global_limit, uint32_t global_win_ms,
+    uint32_t invalid_limit, uint32_t invalid_win_ms,
+    uint32_t table_cap, lean_obj_arg world) {
+    (void)world;
+    dc_rl_engine_t* rl = (dc_rl_engine_t*)dc_alloc(sizeof(dc_rl_engine_t));
+    if (!rl) {
+        return lean_io_result_mk_error(lean_mk_io_user_error(lean_mk_string("dc_rl_engine OOM")));
+    }
+    if (dc_rl_engine_init(rl, global_limit, global_win_ms, invalid_limit, invalid_win_ms,
+                          (size_t)table_cap) != DC_OK) {
+        dc_free(rl);
+        return lean_io_result_mk_error(lean_mk_io_user_error(lean_mk_string("dc_rl_engine_init failed")));
+    }
+    lean_object* obj = lean_alloc_external(fishyds_get_rl_class(), rl);
+    return lean_io_result_mk_ok(obj);
+}
+
+LEAN_EXPORT lean_obj_res fishyds_ffi_rl_acquire(
+    b_lean_obj_arg handle, uint64_t route_hash, uint8_t is_interaction,
+    uint64_t now_ms, lean_obj_arg world) {
+    (void)world;
+    dc_rl_engine_t* rl = (dc_rl_engine_t*)lean_get_external_data(handle);
+    dc_rl_decision_t dec = dc_rl_engine_acquire(rl, route_hash, is_interaction ? 1 : 0, now_ms);
+    lean_object* pair = lean_alloc_ctor(0, 2, 0);
+    lean_ctor_set(pair, 0, lean_box_uint32((uint32_t)dec.verdict));
+    lean_ctor_set(pair, 1, lean_box_uint64(dec.wait_ms));
+    return lean_io_result_mk_ok(pair);
+}
+
+LEAN_EXPORT lean_obj_res fishyds_ffi_rl_record(
+    b_lean_obj_arg handle, uint64_t route_hash, uint64_t bucket_hash,
+    uint32_t http_status, uint8_t has_headers, uint32_t limit, uint32_t remaining,
+    uint64_t reset_after_ms, uint8_t is_global_429, uint8_t is_shared_429,
+    uint64_t now_ms, lean_obj_arg world) {
+    (void)world;
+    dc_rl_engine_t* rl = (dc_rl_engine_t*)lean_get_external_data(handle);
+    dc_status_t st = dc_rl_engine_record(
+        rl, route_hash, bucket_hash, (long)http_status, has_headers ? 1 : 0,
+        limit, remaining, reset_after_ms, is_global_429 ? 1 : 0, is_shared_429 ? 1 : 0, now_ms);
+    return lean_io_result_mk_ok(lean_box_uint32((uint32_t)st));
+}
+
+/* ---- Persistent GC-Finalized GatewayFsm External Handle ---- */
+
+static lean_external_class* g_gw_fsm_external_class = NULL;
+
+static void fishyds_gw_fsm_finalizer(void* ptr) {
+    dc_free(ptr);
+}
+
+static lean_external_class* fishyds_get_gw_fsm_class(void) {
+    if (!g_gw_fsm_external_class) {
+        g_gw_fsm_external_class = lean_register_external_class(fishyds_gw_fsm_finalizer, fishyds_noop_foreach);
+    }
+    return g_gw_fsm_external_class;
+}
+
+LEAN_EXPORT lean_obj_res fishyds_ffi_gw_fsm_create(lean_obj_arg world) {
+    (void)world;
+    dc_gw_fsm_t* fsm = (dc_gw_fsm_t*)dc_alloc(sizeof(dc_gw_fsm_t));
+    if (!fsm) {
+        return lean_io_result_mk_error(lean_mk_io_user_error(lean_mk_string("dc_gw_fsm OOM")));
+    }
+    dc_gw_fsm_init(fsm);
+    return lean_io_result_mk_ok(lean_alloc_external(fishyds_get_gw_fsm_class(), fsm));
+}
+
+LEAN_EXPORT lean_obj_res fishyds_ffi_gw_fsm_on_hello(
+    b_lean_obj_arg handle, uint32_t interval_ms, lean_obj_arg world) {
+    (void)world;
+    dc_gw_fsm_t* fsm = (dc_gw_fsm_t*)lean_get_external_data(handle);
+    return lean_io_result_mk_ok(lean_box_uint32((uint32_t)dc_gw_fsm_on_hello(fsm, interval_ms)));
+}
+
+LEAN_EXPORT lean_obj_res fishyds_ffi_gw_fsm_on_dispatch(
+    b_lean_obj_arg handle, int64_t seq, uint8_t is_ready, uint8_t is_resumed, lean_obj_arg world) {
+    (void)world;
+    dc_gw_fsm_t* fsm = (dc_gw_fsm_t*)lean_get_external_data(handle);
+    int accepted = dc_gw_fsm_on_dispatch(fsm, seq, is_ready ? 1 : 0, is_resumed ? 1 : 0);
+    return lean_io_result_mk_ok(lean_box((size_t)(accepted ? 1u : 0u)));
+}
+
+LEAN_EXPORT lean_obj_res fishyds_ffi_gw_fsm_on_heartbeat_tick(
+    b_lean_obj_arg handle, lean_obj_arg world) {
+    (void)world;
+    dc_gw_fsm_t* fsm = (dc_gw_fsm_t*)lean_get_external_data(handle);
+    return lean_io_result_mk_ok(lean_box_uint32((uint32_t)dc_gw_fsm_on_heartbeat_tick(fsm)));
+}
+
+LEAN_EXPORT lean_obj_res fishyds_ffi_gw_fsm_on_heartbeat_ack(
+    b_lean_obj_arg handle, lean_obj_arg world) {
+    (void)world;
+    dc_gw_fsm_t* fsm = (dc_gw_fsm_t*)lean_get_external_data(handle);
+    dc_gw_fsm_on_heartbeat_ack(fsm);
+    return lean_io_result_mk_ok(lean_box(0));
+}
+
+LEAN_EXPORT lean_obj_res fishyds_ffi_gw_fsm_on_close(
+    b_lean_obj_arg handle, uint32_t close_code, lean_obj_arg world) {
+    (void)world;
+    dc_gw_fsm_t* fsm = (dc_gw_fsm_t*)lean_get_external_data(handle);
+    return lean_io_result_mk_ok(lean_box_uint32((uint32_t)dc_gw_fsm_on_close(fsm, (int)close_code)));
+}
+
+/* ---- Persistent GC-Finalized Lock-Free SPSC Channel External Handle ---- */
+
+static lean_external_class* g_spsc_external_class = NULL;
+
+static void fishyds_spsc_finalizer(void* ptr) {
+    dc_spsc_t* q = (dc_spsc_t*)ptr;
+    if (q) {
+        dc_spsc_free(q);
+        dc_free(q);
+    }
+}
+
+static lean_external_class* fishyds_get_spsc_class(void) {
+    if (!g_spsc_external_class) {
+        g_spsc_external_class = lean_register_external_class(fishyds_spsc_finalizer, fishyds_noop_foreach);
+    }
+    return g_spsc_external_class;
+}
+
+LEAN_EXPORT lean_obj_res fishyds_ffi_spsc_create(uint32_t min_cap, lean_obj_arg world) {
+    (void)world;
+    dc_spsc_t* q = (dc_spsc_t*)dc_calloc(1u, sizeof(dc_spsc_t));
+    if (!q) {
+        return lean_io_result_mk_error(lean_mk_io_user_error(lean_mk_string("dc_spsc OOM")));
+    }
+    if (dc_spsc_init(q, (size_t)min_cap) != DC_OK) {
+        dc_free(q);
+        return lean_io_result_mk_error(lean_mk_io_user_error(lean_mk_string("dc_spsc_init failed")));
+    }
+    return lean_io_result_mk_ok(lean_alloc_external(fishyds_get_spsc_class(), q));
+}
+
+LEAN_EXPORT lean_obj_res fishyds_ffi_spsc_try_push(
+    b_lean_obj_arg handle, uint64_t val, lean_obj_arg world) {
+    (void)world;
+    dc_spsc_t* q = (dc_spsc_t*)lean_get_external_data(handle);
+    int ok = dc_spsc_try_push(q, (uintptr_t)val);
+    return lean_io_result_mk_ok(lean_box((size_t)(ok ? 1u : 0u)));
+}
+
+LEAN_EXPORT lean_obj_res fishyds_ffi_spsc_try_pop(b_lean_obj_arg handle, lean_obj_arg world) {
+    (void)world;
+    dc_spsc_t* q = (dc_spsc_t*)lean_get_external_data(handle);
+    uintptr_t item = 0;
+    int ok = dc_spsc_try_pop(q, &item);
+    lean_object* pair = lean_alloc_ctor(0, 2, 0);
+    lean_ctor_set(pair, 0, lean_box((size_t)(ok ? 1u : 0u)));
+    lean_ctor_set(pair, 1, lean_box_uint64((uint64_t)item));
+    return lean_io_result_mk_ok(pair);
+}
+
+LEAN_EXPORT lean_obj_res fishyds_ffi_spsc_len(b_lean_obj_arg handle, lean_obj_arg world) {
+    (void)world;
+    const dc_spsc_t* q = (const dc_spsc_t*)lean_get_external_data(handle);
+    return lean_io_result_mk_ok(lean_box_uint32((uint32_t)dc_spsc_len(q)));
+}
+
+LEAN_EXPORT lean_obj_res fishyds_ffi_spsc_capacity(b_lean_obj_arg handle, lean_obj_arg world) {
+    (void)world;
+    const dc_spsc_t* q = (const dc_spsc_t*)lean_get_external_data(handle);
+    return lean_io_result_mk_ok(lean_box_uint32((uint32_t)dc_spsc_capacity(q)));
+}
+
+/* ---- Persistent GC-Finalized Multi-Core Runtime External Handle ---- */
+
+static lean_external_class* g_runtime_external_class = NULL;
+
+static void fishyds_runtime_finalizer(void* ptr) {
+    dc_runtime_t* rt = (dc_runtime_t*)ptr;
+    if (rt) {
+        dc_runtime_free(rt);
+    }
+}
+
+static lean_external_class* fishyds_get_runtime_class(void) {
+    if (!g_runtime_external_class) {
+        g_runtime_external_class = lean_register_external_class(fishyds_runtime_finalizer, fishyds_noop_foreach);
+    }
+    return g_runtime_external_class;
+}
+
+LEAN_EXPORT uint32_t fishyds_ffi_runtime_hardware_cores(void) {
+    return dc_runtime_hardware_cores();
+}
+
+LEAN_EXPORT uint32_t fishyds_ffi_runtime_worker_for_key(uint64_t shard_key, uint32_t worker_count) {
+    return dc_runtime_worker_for_key(shard_key, worker_count);
+}
+
+LEAN_EXPORT lean_obj_res fishyds_ffi_runtime_create(
+    uint32_t worker_count, uint32_t queue_cap, uint32_t arena_bytes, lean_obj_arg world) {
+    (void)world;
+    dc_runtime_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.worker_count = worker_count;
+    cfg.queue_capacity = (size_t)queue_cap;
+    cfg.worker_arena_bytes = (size_t)arena_bytes;
+    dc_runtime_t* rt = NULL;
+    if (dc_runtime_create(&cfg, &rt) != DC_OK || !rt) {
+        return lean_io_result_mk_error(lean_mk_io_user_error(lean_mk_string("dc_runtime_create failed")));
+    }
+    return lean_io_result_mk_ok(lean_alloc_external(fishyds_get_runtime_class(), rt));
+}
+
+LEAN_EXPORT lean_obj_res fishyds_ffi_runtime_worker_count(b_lean_obj_arg handle, lean_obj_arg world) {
+    (void)world;
+    const dc_runtime_t* rt = (const dc_runtime_t*)lean_get_external_data(handle);
+    return lean_io_result_mk_ok(lean_box_uint32(dc_runtime_worker_count(rt)));
+}
+
+LEAN_EXPORT lean_obj_res fishyds_ffi_runtime_drain(b_lean_obj_arg handle, lean_obj_arg world) {
+    (void)world;
+    dc_runtime_t* rt = (dc_runtime_t*)lean_get_external_data(handle);
+    dc_status_t st = dc_runtime_drain(rt);
+    return lean_io_result_mk_ok(lean_box_uint32((uint32_t)st));
+}
+
+typedef struct {
+    _Atomic uint64_t total_sum;
+    _Atomic uint64_t worker_mask;
+} fishyds_par_acc_t;
+
+static void fishyds_par_task_fn(void* arg, dc_arena_t* worker_arena, uint32_t worker_id) {
+    fishyds_par_acc_t* acc = (fishyds_par_acc_t*)arg;
+    /* Touch worker-local bump arena to verify zero-contention scratch allocation */
+    char* scratch = (char*)dc_arena_alloc(worker_arena, 64u);
+    if (scratch) {
+        scratch[0] = (char)(worker_id & 0x7Fu);
+    }
+    atomic_fetch_add_explicit(&acc->total_sum, 1ULL, memory_order_relaxed);
+    if (worker_id < 64u) {
+        atomic_fetch_or_explicit(&acc->worker_mask, (1ULL << worker_id), memory_order_relaxed);
+    }
+}
+
+LEAN_EXPORT lean_obj_res fishyds_ffi_runtime_parallel_dispatch(
+    b_lean_obj_arg handle, uint32_t task_count, lean_obj_arg world) {
+    (void)world;
+    dc_runtime_t* rt = (dc_runtime_t*)lean_get_external_data(handle);
+    fishyds_par_acc_t acc;
+    atomic_init(&acc.total_sum, 0ULL);
+    atomic_init(&acc.worker_mask, 0ULL);
+
+    for (uint32_t i = 0; i < task_count; i++) {
+        (void)dc_runtime_submit_sharded(rt, (uint64_t)(i + 1u) * 175928847299117063ULL,
+                                        fishyds_par_task_fn, &acc);
+    }
+    (void)dc_runtime_drain(rt);
+
+    lean_object* pair = lean_alloc_ctor(0, 2, 0);
+    lean_ctor_set(pair, 0, lean_box_uint64(atomic_load_explicit(&acc.total_sum, memory_order_acquire)));
+    lean_ctor_set(pair, 1, lean_box_uint64(atomic_load_explicit(&acc.worker_mask, memory_order_acquire)));
+    return lean_io_result_mk_ok(pair);
 }

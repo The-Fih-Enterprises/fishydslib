@@ -5,22 +5,12 @@
 
 #include "dc_rest.h"
 #include "http/dc_http_compliance.h"
+#include "http/dc_ratelimit.h"
 #include "core/dc_alloc.h"
+#include "core/dc_slice.h"
 #include "core/dc_platform.h"
 #include "core/dc_status.h"
 #include <string.h>
-
-typedef struct {
-    dc_string_t route_key;
-    dc_string_t major;
-    dc_http_rate_limit_t rl;
-    uint64_t reset_at_ms;
-} dc_rest_bucket_t;
-
-typedef struct {
-    dc_string_t route_key;
-    dc_string_t bucket;
-} dc_rest_bucket_key_t;
 
 struct dc_rest_client {
     dc_http_client_t* http;
@@ -29,19 +19,8 @@ struct dc_rest_client {
     dc_string_t user_agent;
     uint32_t timeout_ms;
     uint32_t max_retries;
-    uint32_t global_rate_limit;
-    uint32_t global_window_ms;
-    uint32_t invalid_limit;
-    uint32_t invalid_window_ms;
     uint64_t epoch_offset_ms;
-    uint64_t global_window_start_ms;
-    uint32_t global_window_count;
-    uint64_t global_block_until_ms;
-    uint64_t invalid_window_start_ms;
-    uint32_t invalid_count;
-    uint64_t invalid_block_until_ms;
-    dc_vec_t buckets;      /* dc_rest_bucket_t */
-    dc_vec_t bucket_keys;  /* dc_rest_bucket_key_t */
+    dc_rl_engine_t rl_engine;
     dc_rest_transport_fn transport;
     void* transport_userdata;
     dc_platform_mutex_t lock;
@@ -295,148 +274,26 @@ static dc_status_t dc_rest_build_route_key(dc_http_method_t method, const char* 
     return DC_OK;
 }
 
-static dc_status_t dc_rest_bucket_init(dc_rest_bucket_t* bucket, const char* route_key,
-                                       const char* major, const char* bucket_id) {
-    if (!bucket || !route_key || !major) return DC_ERROR_NULL_POINTER;
-    dc_status_t st = dc_string_init_from_cstr(&bucket->route_key, route_key);
-    if (st != DC_OK) return st;
-    st = dc_string_init_from_cstr(&bucket->major, major);
-    if (st != DC_OK) {
-        dc_string_free(&bucket->route_key);
-        return st;
+static uint64_t dc_rest_hash_pair(const char* a, size_t a_len, const char* b, size_t b_len) {
+    uint64_t h = 14695981039346656037ULL;
+    for (size_t i = 0; i < a_len; i++) {
+        h ^= (uint64_t)(unsigned char)a[i];
+        h *= 1099511628211ULL;
     }
-    st = dc_http_rate_limit_init(&bucket->rl);
-    if (st != DC_OK) {
-        dc_string_free(&bucket->route_key);
-        dc_string_free(&bucket->major);
-        return st;
+    h ^= (uint64_t)(unsigned char)'|';
+    h *= 1099511628211ULL;
+    for (size_t i = 0; i < b_len; i++) {
+        h ^= (uint64_t)(unsigned char)b[i];
+        h *= 1099511628211ULL;
     }
-    if (bucket_id && bucket_id[0] != '\0') {
-        st = dc_string_set_cstr(&bucket->rl.bucket, bucket_id);
-        if (st != DC_OK) {
-            dc_http_rate_limit_free(&bucket->rl);
-            dc_string_free(&bucket->route_key);
-            dc_string_free(&bucket->major);
-            return st;
-        }
-    }
-    bucket->reset_at_ms = 0;
-    return DC_OK;
-}
-
-static void dc_rest_bucket_free(dc_rest_bucket_t* bucket) {
-    if (!bucket) return;
-    dc_string_free(&bucket->route_key);
-    dc_string_free(&bucket->major);
-    dc_http_rate_limit_free(&bucket->rl);
-    bucket->reset_at_ms = 0;
-}
-
-static dc_status_t dc_rest_bucket_key_init(dc_rest_bucket_key_t* key, const char* route_key,
-                                           const char* bucket_id) {
-    if (!key || !route_key || !bucket_id) return DC_ERROR_NULL_POINTER;
-    dc_status_t st = dc_string_init_from_cstr(&key->route_key, route_key);
-    if (st != DC_OK) return st;
-    st = dc_string_init_from_cstr(&key->bucket, bucket_id);
-    if (st != DC_OK) {
-        dc_string_free(&key->route_key);
-        return st;
-    }
-    return DC_OK;
-}
-
-static void dc_rest_bucket_key_free(dc_rest_bucket_key_t* key) {
-    if (!key) return;
-    dc_string_free(&key->route_key);
-    dc_string_free(&key->bucket);
-}
-
-static dc_rest_bucket_t* dc_rest_find_bucket_by_id(dc_rest_client_t* client,
-                                                   const char* bucket_id, const char* major) {
-    if (!client || !bucket_id || !major) return NULL;
-    for (size_t i = 0; i < client->buckets.length; i++) {
-        dc_rest_bucket_t* bucket = (dc_rest_bucket_t*)dc_vec_at(&client->buckets, i);
-        if (!bucket) continue;
-        if (dc_string_compare_cstr(&bucket->rl.bucket, bucket_id) == 0 &&
-            dc_string_compare_cstr(&bucket->major, major) == 0) {
-            return bucket;
-        }
-    }
-    return NULL;
-}
-
-static dc_rest_bucket_t* dc_rest_find_bucket_by_route(dc_rest_client_t* client,
-                                                      const char* route_key, const char* major) {
-    if (!client || !route_key || !major) return NULL;
-    for (size_t i = 0; i < client->buckets.length; i++) {
-        dc_rest_bucket_t* bucket = (dc_rest_bucket_t*)dc_vec_at(&client->buckets, i);
-        if (!bucket) continue;
-        if (dc_string_compare_cstr(&bucket->route_key, route_key) == 0 &&
-            dc_string_compare_cstr(&bucket->major, major) == 0) {
-            return bucket;
-        }
-    }
-    return NULL;
-}
-
-static const char* dc_rest_find_bucket_id(dc_rest_client_t* client, const char* route_key) {
-    if (!client || !route_key) return NULL;
-    for (size_t i = 0; i < client->bucket_keys.length; i++) {
-        dc_rest_bucket_key_t* key = (dc_rest_bucket_key_t*)dc_vec_at(&client->bucket_keys, i);
-        if (!key) continue;
-        if (dc_string_compare_cstr(&key->route_key, route_key) == 0) {
-            return dc_string_cstr(&key->bucket);
-        }
-    }
-    return NULL;
-}
-
-static dc_status_t dc_rest_store_bucket_id(dc_rest_client_t* client, const char* route_key,
-                                           const char* bucket_id) {
-    if (!client || !route_key || !bucket_id) return DC_ERROR_NULL_POINTER;
-    for (size_t i = 0; i < client->bucket_keys.length; i++) {
-        dc_rest_bucket_key_t* key = (dc_rest_bucket_key_t*)dc_vec_at(&client->bucket_keys, i);
-        if (!key) continue;
-        if (dc_string_compare_cstr(&key->route_key, route_key) == 0) {
-            return dc_string_set_cstr(&key->bucket, bucket_id);
-        }
-    }
-    dc_rest_bucket_key_t new_key;
-    dc_status_t st = dc_rest_bucket_key_init(&new_key, route_key, bucket_id);
-    if (st != DC_OK) return st;
-    st = dc_vec_push(&client->bucket_keys, &new_key);
-    if (st != DC_OK) {
-        dc_rest_bucket_key_free(&new_key);
-        return st;
-    }
-    return DC_OK;
+    return h != 0ULL ? h : 1ULL;
 }
 
 static uint64_t dc_rest_epoch_to_monotonic(dc_rest_client_t* client, double epoch_seconds) {
     if (!client || epoch_seconds <= 0.0) return 0;
     uint64_t epoch_ms = (uint64_t)(epoch_seconds * 1000.0);
-    if (epoch_ms < (uint64_t)client->epoch_offset_ms) return 0;
-    return epoch_ms - (uint64_t)client->epoch_offset_ms;
-}
-
-static void dc_rest_update_bucket(dc_rest_client_t* client, dc_rest_bucket_t* bucket,
-                                  const dc_http_rate_limit_t* rl, uint64_t now_ms) {
-    if (!client || !bucket || !rl) return;
-    bucket->rl.limit = rl->limit;
-    bucket->rl.remaining = rl->remaining;
-    bucket->rl.reset = rl->reset;
-    bucket->rl.reset_after = rl->reset_after;
-    bucket->rl.retry_after = rl->retry_after;
-    bucket->rl.global = rl->global;
-    bucket->rl.scope = rl->scope;
-    if (!dc_string_is_empty(&rl->bucket)) {
-        dc_string_set_cstr(&bucket->rl.bucket, dc_string_cstr(&rl->bucket));
-    }
-    if (rl->reset_after > 0.0) {
-        bucket->reset_at_ms = now_ms + (uint64_t)(rl->reset_after * 1000.0);
-    } else if (rl->reset > 0.0) {
-        bucket->reset_at_ms = dc_rest_epoch_to_monotonic(client, rl->reset);
-    }
+    if (epoch_ms < client->epoch_offset_ms) return 0;
+    return epoch_ms - client->epoch_offset_ms;
 }
 
 static dc_status_t dc_rest_request_copy_headers(dc_http_request_t* http_req,
@@ -469,10 +326,6 @@ dc_status_t dc_rest_client_create(const dc_rest_client_config_t* config, dc_rest
     client->auth_type = config->auth_type;
     client->timeout_ms = config->timeout_ms;
     client->max_retries = (config->max_retries == 0) ? 1u : config->max_retries;
-    client->global_rate_limit = (config->global_rate_limit_per_sec == 0) ? 50u : config->global_rate_limit_per_sec;
-    client->global_window_ms = (config->global_window_ms == 0) ? 1000u : config->global_window_ms;
-    client->invalid_limit = (config->invalid_request_limit == 0) ? 10000u : config->invalid_request_limit;
-    client->invalid_window_ms = (config->invalid_request_window_ms == 0) ? 600000u : config->invalid_request_window_ms;
     client->transport = config->transport;
     client->transport_userdata = config->transport_userdata;
 
@@ -498,16 +351,13 @@ dc_status_t dc_rest_client_create(const dc_rest_client_config_t* config, dc_rest
         }
     }
 
-    st = dc_vec_init(&client->buckets, sizeof(dc_rest_bucket_t));
+    st = dc_rl_engine_init(&client->rl_engine,
+                           config->global_rate_limit_per_sec,
+                           config->global_window_ms,
+                           config->invalid_request_limit,
+                           config->invalid_request_window_ms,
+                           DC_RL_DEFAULT_TABLE_CAPACITY);
     if (st != DC_OK) {
-        dc_string_free(&client->user_agent);
-        dc_string_free(&client->token);
-        dc_free(client);
-        return st;
-    }
-    st = dc_vec_init(&client->bucket_keys, sizeof(dc_rest_bucket_key_t));
-    if (st != DC_OK) {
-        dc_vec_free(&client->buckets);
         dc_string_free(&client->user_agent);
         dc_string_free(&client->token);
         dc_free(client);
@@ -517,8 +367,7 @@ dc_status_t dc_rest_client_create(const dc_rest_client_config_t* config, dc_rest
     if (!client->transport) {
         st = dc_http_client_create(&client->http);
         if (st != DC_OK) {
-            dc_vec_free(&client->bucket_keys);
-            dc_vec_free(&client->buckets);
+            dc_rl_engine_free(&client->rl_engine);
             dc_string_free(&client->user_agent);
             dc_string_free(&client->token);
             dc_free(client);
@@ -531,8 +380,7 @@ dc_status_t dc_rest_client_create(const dc_rest_client_config_t* config, dc_rest
             dc_http_client_free(client->http);
             client->http = NULL;
         }
-        dc_vec_free(&client->bucket_keys);
-        dc_vec_free(&client->buckets);
+        dc_rl_engine_free(&client->rl_engine);
         dc_string_free(&client->user_agent);
         dc_string_free(&client->token);
         dc_free(client);
@@ -542,14 +390,7 @@ dc_status_t dc_rest_client_create(const dc_rest_client_config_t* config, dc_rest
 
     uint64_t mono_ms = dc_rest_now_ms();
     uint64_t epoch_ms = dc_rest_epoch_ms();
-    if (epoch_ms > mono_ms) {
-        client->epoch_offset_ms = epoch_ms - mono_ms;
-    } else {
-        client->epoch_offset_ms = 0;
-    }
-
-    client->global_window_start_ms = mono_ms;
-    client->invalid_window_start_ms = mono_ms;
+    client->epoch_offset_ms = (epoch_ms > mono_ms) ? (epoch_ms - mono_ms) : 0ULL;
 
     *out_client = client;
     return DC_OK;
@@ -564,16 +405,7 @@ void dc_rest_client_free(dc_rest_client_t* client) {
         dc_platform_mutex_destroy(&client->lock);
         client->lock_inited = 0;
     }
-    for (size_t i = 0; i < client->buckets.length; i++) {
-        dc_rest_bucket_t* bucket = (dc_rest_bucket_t*)dc_vec_at(&client->buckets, i);
-        dc_rest_bucket_free(bucket);
-    }
-    for (size_t i = 0; i < client->bucket_keys.length; i++) {
-        dc_rest_bucket_key_t* key = (dc_rest_bucket_key_t*)dc_vec_at(&client->bucket_keys, i);
-        dc_rest_bucket_key_free(key);
-    }
-    dc_vec_free(&client->buckets);
-    dc_vec_free(&client->bucket_keys);
+    dc_rl_engine_free(&client->rl_engine);
     dc_string_free(&client->user_agent);
     dc_string_free(&client->token);
     dc_free(client);
@@ -721,29 +553,6 @@ static dc_status_t dc_rest_response_reset(dc_rest_response_t* response) {
     return st;
 }
 
-static void dc_rest_update_global_limit(dc_rest_client_t* client, const dc_http_rate_limit_t* rl,
-                                        const dc_http_rate_limit_response_t* body_rl, uint64_t now_ms) {
-    if (!client) return;
-    double retry_after = 0.0;
-    if (rl && rl->retry_after > 0.0) retry_after = rl->retry_after;
-    if (body_rl && body_rl->retry_after > 0.0) retry_after = body_rl->retry_after;
-    if (retry_after <= 0.0) return;
-    uint64_t wait_ms = (uint64_t)(retry_after * 1000.0);
-    client->global_block_until_ms = now_ms + wait_ms;
-}
-
-static void dc_rest_handle_invalid_request(dc_rest_client_t* client, uint64_t now_ms) {
-    if (!client) return;
-    if (now_ms - client->invalid_window_start_ms >= (uint64_t)client->invalid_window_ms) {
-        client->invalid_window_start_ms = now_ms;
-        client->invalid_count = 0;
-    }
-    client->invalid_count++;
-    if (client->invalid_count >= client->invalid_limit) {
-        client->invalid_block_until_ms = client->invalid_window_start_ms + client->invalid_window_ms;
-    }
-}
-
 dc_status_t dc_rest_execute(dc_rest_client_t* client, const dc_rest_request_t* request,
                             dc_rest_response_t* response) {
     if (!client || !request || !response) return DC_ERROR_NULL_POINTER;
@@ -774,14 +583,10 @@ dc_status_t dc_rest_execute(dc_rest_client_t* client, const dc_rest_request_t* r
         if (st != DC_OK) goto cleanup_iteration;
         path_inited = 1;
         st = dc_string_init(&route_key);
-        if (st != DC_OK) {
-            goto cleanup_iteration;
-        }
+        if (st != DC_OK) goto cleanup_iteration;
         route_key_inited = 1;
         st = dc_string_init(&major);
-        if (st != DC_OK) {
-            goto cleanup_iteration;
-        }
+        if (st != DC_OK) goto cleanup_iteration;
         major_inited = 1;
 
         st = dc_rest_extract_path(dc_string_cstr(&request->path), &path);
@@ -791,72 +596,31 @@ dc_status_t dc_rest_execute(dc_rest_client_t* client, const dc_rest_request_t* r
         st = dc_rest_build_route_key(request->method, dc_string_cstr(&path), &route_key, &major);
         if (st != DC_OK) goto cleanup_iteration;
 
-        for (;;) {
-            uint64_t sleep_ms = 0;
-            const char* mapped_bucket_id = NULL;
-            dc_rest_bucket_t* bucket = NULL;
+        uint64_t route_major_hash = dc_rest_hash_pair(
+            dc_string_cstr(&route_key), dc_string_length(&route_key),
+            dc_string_cstr(&major), dc_string_length(&major));
 
+        /* Acquire admission via Lean-verified O(1) rate-limit engine */
+        for (;;) {
             if (client->lock_inited && !dc_platform_mutex_lock(&client->lock)) {
                 st = DC_ERROR_INVALID_STATE;
                 goto cleanup_iteration;
             }
-
             now_ms = dc_rest_now_ms();
-            if (client->invalid_block_until_ms > now_ms) {
-                if (client->lock_inited) dc_platform_mutex_unlock(&client->lock);
+            dc_rl_decision_t dec = dc_rl_engine_acquire(&client->rl_engine,
+                                                        route_major_hash,
+                                                        is_interaction,
+                                                        now_ms);
+            if (client->lock_inited) dc_platform_mutex_unlock(&client->lock);
+
+            if (dec.verdict == DC_RL_WAIT_INVALID_SHIELD) {
                 st = DC_ERROR_INVALID_STATE;
                 goto cleanup_iteration;
             }
-
-            if (!is_interaction) {
-                if (client->global_block_until_ms > now_ms) {
-                    sleep_ms = client->global_block_until_ms - now_ms;
-                } else {
-                    if (now_ms - client->global_window_start_ms >= client->global_window_ms) {
-                        client->global_window_start_ms = now_ms;
-                        client->global_window_count = 0;
-                    }
-                    if (client->global_window_count >= client->global_rate_limit) {
-                        sleep_ms = client->global_window_ms - (now_ms - client->global_window_start_ms);
-                    }
-                }
+            if (dec.verdict == DC_RL_ALLOW || dec.wait_ms == 0) {
+                break;
             }
-
-            if (sleep_ms == 0) {
-                mapped_bucket_id = dc_rest_find_bucket_id(client, dc_string_cstr(&route_key));
-                if (mapped_bucket_id && mapped_bucket_id[0] != '\0') {
-                    bucket = dc_rest_find_bucket_by_id(client, mapped_bucket_id, dc_string_cstr(&major));
-                }
-                if (!bucket) {
-                    bucket = dc_rest_find_bucket_by_route(client, dc_string_cstr(&route_key), dc_string_cstr(&major));
-                }
-                if (!bucket) {
-                    dc_rest_bucket_t new_bucket;
-                    st = dc_rest_bucket_init(&new_bucket, dc_string_cstr(&route_key),
-                                             dc_string_cstr(&major),
-                                             mapped_bucket_id ? mapped_bucket_id : "");
-                    if (st != DC_OK) {
-                        if (client->lock_inited) dc_platform_mutex_unlock(&client->lock);
-                        goto cleanup_iteration;
-                    }
-                    st = dc_vec_push(&client->buckets, &new_bucket);
-                    if (st != DC_OK) {
-                        dc_rest_bucket_free(&new_bucket);
-                        if (client->lock_inited) dc_platform_mutex_unlock(&client->lock);
-                        goto cleanup_iteration;
-                    }
-                    bucket = (dc_rest_bucket_t*)dc_vec_at(&client->buckets, client->buckets.length - 1);
-                }
-
-                if (bucket && bucket->rl.remaining == 0 && bucket->reset_at_ms > now_ms) {
-                    sleep_ms = bucket->reset_at_ms - now_ms;
-                }
-            }
-
-            if (client->lock_inited) dc_platform_mutex_unlock(&client->lock);
-
-            if (sleep_ms == 0) break;
-            dc_rest_sleep_ms(sleep_ms);
+            dc_rest_sleep_ms(dec.wait_ms);
         }
 
         st = dc_http_request_init(&http_req);
@@ -964,58 +728,43 @@ dc_status_t dc_rest_execute(dc_rest_client_t* client, const dc_rest_request_t* r
         }
 
         now_ms = dc_rest_now_ms();
-        if (!is_interaction) {
-            if (now_ms - client->global_window_start_ms >= client->global_window_ms) {
-                client->global_window_start_ms = now_ms;
-                client->global_window_count = 0;
-            }
-            client->global_window_count++;
+        uint64_t bucket_major_hash = 0;
+        if (!dc_string_is_empty(&parsed_rl.bucket)) {
+            bucket_major_hash = dc_rest_hash_pair(
+                dc_string_cstr(&parsed_rl.bucket), dc_string_length(&parsed_rl.bucket),
+                dc_string_cstr(&major), dc_string_length(&major));
         }
 
-        const char* mapped_bucket_id = dc_rest_find_bucket_id(client, dc_string_cstr(&route_key));
-        dc_rest_bucket_t* bucket = NULL;
-        if (mapped_bucket_id && mapped_bucket_id[0] != '\0') {
-            bucket = dc_rest_find_bucket_by_id(client, mapped_bucket_id, dc_string_cstr(&major));
-        }
-        if (!bucket) {
-            bucket = dc_rest_find_bucket_by_route(client, dc_string_cstr(&route_key), dc_string_cstr(&major));
-        }
-        if (!bucket) {
-            dc_rest_bucket_t new_bucket;
-            st = dc_rest_bucket_init(&new_bucket, dc_string_cstr(&route_key),
-                                     dc_string_cstr(&major),
-                                     mapped_bucket_id ? mapped_bucket_id : "");
-            if (st != DC_OK) {
-                if (client->lock_inited) dc_platform_mutex_unlock(&client->lock);
-                goto cleanup_iteration;
-            }
-            st = dc_vec_push(&client->buckets, &new_bucket);
-            if (st != DC_OK) {
-                dc_rest_bucket_free(&new_bucket);
-                if (client->lock_inited) dc_platform_mutex_unlock(&client->lock);
-                goto cleanup_iteration;
-            }
-            bucket = (dc_rest_bucket_t*)dc_vec_at(&client->buckets, client->buckets.length - 1);
+        int has_rl_headers = (parsed_rl.limit > 0 || parsed_rl.remaining >= 0 ||
+                              parsed_rl.reset_after > 0.0 || parsed_rl.reset > 0.0) ? 1 : 0;
+        uint64_t reset_after_ms = 0;
+        if (parsed_rl.reset_after > 0.0) {
+            reset_after_ms = (uint64_t)(parsed_rl.reset_after * 1000.0);
+        } else if (parsed_body_rl.retry_after > 0.0) {
+            reset_after_ms = (uint64_t)(parsed_body_rl.retry_after * 1000.0);
+        } else if (parsed_rl.retry_after > 0.0) {
+            reset_after_ms = (uint64_t)(parsed_rl.retry_after * 1000.0);
+        } else if (parsed_rl.reset > 0.0) {
+            uint64_t reset_at = dc_rest_epoch_to_monotonic(client, parsed_rl.reset);
+            reset_after_ms = (reset_at > now_ms) ? (reset_at - now_ms) : 0ULL;
         }
 
-        if (bucket) {
-            dc_rest_update_bucket(client, bucket, &parsed_rl, now_ms);
-            if (!dc_string_is_empty(&parsed_rl.bucket)) {
-                dc_rest_store_bucket_id(client, dc_string_cstr(&route_key),
-                                        dc_string_cstr(&parsed_rl.bucket));
-            }
-        }
+        int is_global_429 = (parsed_rl.global || parsed_body_rl.global) ? 1 : 0;
+        int is_shared_429 = (parsed_rl.scope == DC_HTTP_RATE_LIMIT_SCOPE_SHARED) ? 1 : 0;
+        uint32_t rl_limit = parsed_rl.limit > 0 ? (uint32_t)parsed_rl.limit : 0u;
+        uint32_t rl_remaining = parsed_rl.remaining > 0 ? (uint32_t)parsed_rl.remaining : 0u;
 
-        if (response->http.status_code == 401 ||
-            response->http.status_code == 403 ||
-            response->http.status_code == 429) {
-            dc_rest_handle_invalid_request(client, now_ms);
-        }
-
-        if (response->http.status_code == 429 &&
-            (parsed_rl.global || parsed_body_rl.global)) {
-            dc_rest_update_global_limit(client, &parsed_rl, &parsed_body_rl, now_ms);
-        }
+        (void)dc_rl_engine_record(&client->rl_engine,
+                                  route_major_hash,
+                                  bucket_major_hash,
+                                  response->http.status_code,
+                                  has_rl_headers,
+                                  rl_limit,
+                                  rl_remaining,
+                                  reset_after_ms,
+                                  is_global_429,
+                                  is_shared_429,
+                                  now_ms);
 
         if (client->lock_inited) dc_platform_mutex_unlock(&client->lock);
 

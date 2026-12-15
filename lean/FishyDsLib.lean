@@ -2,7 +2,15 @@
 import FishyDsLib.Status
 import FishyDsLib.Snowflake
 import FishyDsLib.RingBuffer
+import FishyDsLib.SlabPool
 import FishyDsLib.Permissions
 import FishyDsLib.RateLimit
 import FishyDsLib.GatewayFsm
+import FishyDsLib.Concurrency
 import FishyDsLib.FFI
+import FishyDsLib.Discord
+import FishyDsLib.Models
+import FishyDsLib.Rest
+import FishyDsLib.Gateway
+import FishyDsLib.Async
+import FishyDsLib.Bot

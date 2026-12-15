@@ -22,7 +22,6 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#endif
 
 static int write_text_file(const char* path, const char* content) {
     FILE* f = fopen(path, "w");
@@ -31,6 +30,7 @@ static int write_text_file(const char* path, const char* content) {
     fclose(f);
     return 1;
 }
+#endif
 
 static void env_set(const char* key, const char* val) {
     if (!key) return;

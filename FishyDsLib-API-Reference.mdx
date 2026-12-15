@@ -1447,6 +1447,20 @@ These are intended to be used directly when constructing requests, parsing event
 | `dc_arena_bytes_used(const dc_arena_t* arena)` | Arena | `size_t` | Active allocated byte count |
 | `dc_arena_bytes_capacity(const dc_arena_t* arena)` | Arena | `size_t` | Total slab payload capacity |
 
+### Fixed-Size O(1) Slab Pool (`core/dc_slab.h`)
+
+| Function | Parameters | Return | Description |
+|----------|------------|--------|-------------|
+| `dc_slab_init(dc_slab_t* slab, size_t item_size, size_t capacity)` | Slab, item size, slot count | `dc_status_t` | Initialize aligned fixed-size slab pool |
+| `dc_slab_free(dc_slab_t* slab)` | Slab | `void` | Free backing storage, free-list, and bitmap |
+| `dc_slab_reset(dc_slab_t* slab)` | Slab | `void` | Reclaim all slots in O(N/64) |
+| `dc_slab_alloc(dc_slab_t* slab)` | Slab | `void*` | O(1) slot allocation |
+| `dc_slab_release(dc_slab_t* slab, void* ptr)` | Slab and slot pointer | `dc_status_t` | O(1) release with bounds/alignment/double-free guard |
+| `dc_slab_contains(const dc_slab_t* slab, const void* ptr)` | Slab and pointer | `int` | Check whether pointer is an aligned slot in slab |
+| `dc_slab_used(const dc_slab_t* slab)` | Slab | `size_t` | Active allocated slot count |
+| `dc_slab_capacity(const dc_slab_t* slab)` | Slab | `size_t` | Total slot capacity |
+| `dc_slab_available(const dc_slab_t* slab)` | Slab | `size_t` | Free slot count remaining |
+
 ### Power-of-Two Ring Buffer (`core/dc_ring.h`)
 
 | Function | Parameters | Return | Description |
@@ -1517,6 +1531,39 @@ These are intended to be used directly when constructing requests, parsing event
 | `dc_shard_manager_process(dc_shard_manager_t* manager, uint32_t timeout_ms)` | Shard manager and poll timeout | `dc_status_t` | Pace Identify buckets and drive all shards |
 | `dc_shard_manager_count(const dc_shard_manager_t* manager)` | Shard manager | `uint32_t` | Total configured shard count |
 | `dc_shard_manager_get(dc_shard_manager_t* manager, uint32_t shard_id)` | Shard manager and shard index | `dc_gateway_client_t*` | Borrow individual shard client handle |
+| `dc_shard_manager_set_runtime(dc_shard_manager_t* manager, dc_runtime_t* runtime)` | Shard manager and optional multi-core runtime | `dc_status_t` | Attach or detach a multi-core `dc_runtime_t` for off-thread event dispatch |
+
+### Lock-Free SPSC Queue & Multi-Core Async Runtime (`core/dc_spsc.h`, `core/dc_runtime.h`, `http/dc_async_rest.h`)
+
+| Function | Parameters | Return | Description |
+|----------|------------|--------|-------------|
+| `dc_spsc_init(dc_spsc_t* q, size_t min_capacity)` | Queue and minimum power-of-two capacity | `dc_status_t` | Initialize cache-line-aligned lock-free SPSC atomic ring queue |
+| `dc_spsc_free(dc_spsc_t* q)` | SPSC queue | `void` | Free SPSC slot buffer |
+| `dc_spsc_try_push(dc_spsc_t* q, uintptr_t item)` | SPSC queue and item | `int` | Non-blocking lock-free producer push (1 on success, 0 if full) |
+| `dc_spsc_try_pop(dc_spsc_t* q, uintptr_t* out_item)` | SPSC queue and output item pointer | `int` | Non-blocking lock-free consumer pop (1 on success, 0 if empty) |
+| `dc_spsc_capacity(const dc_spsc_t* q)` | SPSC queue | `size_t` | Queue slot capacity |
+| `dc_spsc_len(const dc_spsc_t* q)` | SPSC queue | `size_t` | Approximate number of queued elements |
+| `dc_spsc_is_empty(const dc_spsc_t* q)` | SPSC queue | `int` | Returns 1 if queue is empty |
+| `dc_spsc_is_full(const dc_spsc_t* q)` | SPSC queue | `int` | Returns 1 if queue is full |
+| `dc_runtime_hardware_cores(void)` | None | `uint32_t` | Detect logical hardware CPU core count |
+| `dc_runtime_worker_for_key(uint64_t shard_key, uint32_t worker_count)` | Affinity snowflake key and worker count | `uint32_t` | Deterministic SplitMix64 affinity mapping into `[0, worker_count)` |
+| `dc_runtime_create(const dc_runtime_config_t* config, dc_runtime_t** out_rt)` | Runtime config and output handle | `dc_status_t` | Spawn multi-core worker pool with per-worker bump arenas |
+| `dc_runtime_free(dc_runtime_t* rt)` | Runtime handle | `void` | Gracefully drain, join all worker threads, and free resources |
+| `dc_runtime_submit(dc_runtime_t* rt, dc_task_fn_t fn, void* arg)` | Runtime, task callback, user argument | `dc_status_t` | Submit stateless task round-robin across worker cores |
+| `dc_runtime_submit_sharded(dc_runtime_t* rt, uint64_t shard_key, dc_task_fn_t fn, void* arg)` | Runtime, affinity key, callback, user argument | `dc_status_t` | Submit affinity-pinned task with strict per-key FIFO ordering |
+| `dc_runtime_submit_future(dc_runtime_t* rt, uint64_t shard_key, dc_future_fn_t fn, void* arg, dc_future_t** out_future)` | Runtime, affinity key, value-producing callback, arg, output future | `dc_status_t` | Submit async task returning a waitable future handle |
+| `dc_future_is_ready(const dc_future_t* future)` | Future handle | `int` | Non-blocking poll returning 1 when future has completed |
+| `dc_future_wait(dc_future_t* future, uint32_t timeout_ms)` | Future handle and timeout in ms (`0` = wait indefinitely) | `dc_status_t` | Block until future completes or times out |
+| `dc_future_result(const dc_future_t* future, dc_status_t* out_status, uintptr_t* out_value)` | Future handle, optional status output, optional value output | `dc_status_t` | Read completed future status and result value |
+| `dc_future_free(dc_future_t* future)` | Future handle | `void` | Free future handle |
+| `dc_runtime_drain(dc_runtime_t* rt)` | Runtime handle | `dc_status_t` | Block until all submitted tasks across all worker cores complete |
+| `dc_runtime_worker_count(const dc_runtime_t* rt)` | Runtime handle | `uint32_t` | Number of active OS worker threads |
+| `dc_runtime_stats(const dc_runtime_t* rt, dc_runtime_stats_t* out_stats)` | Runtime handle and output stats struct | `dc_status_t` | Snapshot submitted, completed, and in-flight task counters |
+| `dc_async_rest_create(const dc_async_rest_config_t* config, dc_async_rest_t** out_client)` | Async REST config and output handle | `dc_status_t` | Start dedicated non-blocking HTTP/2+3 + O(1) rate-limit REST reactor |
+| `dc_async_rest_free(dc_async_rest_t* client)` | Async REST handle | `void` | Stop reactor thread, join cleanly, and free resources |
+| `dc_async_rest_submit(dc_async_rest_t* client, const dc_rest_request_t* request, uint64_t affinity_key, dc_async_rest_callback_t callback, void* userdata, uint64_t* out_request_id)` | Client, REST request, affinity key, completion callback, userdata, optional ID | `dc_status_t` | Submit non-blocking Discord v10 REST request with automatic 429 retry scheduling |
+| `dc_async_rest_cancel(dc_async_rest_t* client, uint64_t request_id)` | Async REST handle and request ID | `dc_status_t` | Cancel a queued or in-flight async REST request |
+| `dc_async_rest_pending(const dc_async_rest_t* client)` | Async REST handle | `size_t` | Number of queued and in-flight async REST requests |
 
 ### Status Codes
 

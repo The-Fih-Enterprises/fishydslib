@@ -4,6 +4,7 @@
  */
 
 #include "dc_gateway.h"
+#include "dc_gateway_fsm.h"
 #include "core/dc_alloc.h"
 #include "core/dc_arena.h"
 #include "core/dc_platform.h"
@@ -108,6 +109,7 @@ struct dc_gateway_client {
 #endif
     dc_arena_t parse_arena;
     int parse_arena_inited;
+    dc_gw_fsm_t fsm;
 
     dc_status_t last_error;
 };
@@ -135,18 +137,11 @@ static void dc_gateway_clear_session(dc_gateway_client_t* client) {
     client->last_seq = 0;
     client->has_dispatch_seq = 0;
     client->last_dispatch_seq = 0;
+    client->fsm.has_session = 0;
+    client->fsm.has_seq = 0;
+    client->fsm.last_seq = 0;
     dc_string_clear(&client->session_id);
     dc_string_clear(&client->resume_url);
-}
-
-static int dc_gateway_close_requires_reidentify(int code) {
-    switch (code) {
-        case DC_GATEWAY_CLOSE_INVALID_SEQ:
-        case DC_GATEWAY_CLOSE_SESSION_TIMED_OUT:
-            return 1;
-        default:
-            return 0;
-    }
 }
 
 static void dc_gateway_schedule_reconnect(dc_gateway_client_t* client) {
@@ -204,7 +199,8 @@ static int dc_gateway_get_close_code(struct lws* wsi) {
 
 static void dc_gateway_handle_close(dc_gateway_client_t* client, int code) {
     if (!client) return;
-    if (code >= 4000 && !dc_gateway_close_code_should_reconnect(code)) {
+    dc_gw_fsm_action_t act = dc_gw_fsm_on_close(&client->fsm, code);
+    if (act == DC_GW_ACTION_FATAL_STOP) {
         client->reconnect_requested = 0;
         dc_gateway_clear_session(client);
         if (code == DC_GATEWAY_CLOSE_AUTHENTICATION_FAILED) {
@@ -222,7 +218,7 @@ static void dc_gateway_handle_close(dc_gateway_client_t* client, int code) {
         dc_gateway_clear_session(client);
         return;
     }
-    if (dc_gateway_close_requires_reidentify(code)) {
+    if (act == DC_GW_ACTION_RECONNECT_IDENTIFY) {
         dc_gateway_clear_session(client);
     }
 }
@@ -1210,6 +1206,7 @@ dc_status_t dc_gateway_client_create(const dc_gateway_config_t* config, dc_gatew
     c->compress_mode = mode;
     c->enable_payload_compression = config->enable_payload_compression ? 1 : 0;
     c->state = DC_GATEWAY_DISCONNECTED;
+    dc_gw_fsm_init(&c->fsm);
 
     dc_string_init(&c->base_url);
     dc_string_init(&c->connect_url);

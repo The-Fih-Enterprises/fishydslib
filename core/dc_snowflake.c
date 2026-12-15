@@ -1,6 +1,6 @@
 /**
  * @file dc_snowflake.c
- * @brief High-performance Discord snowflake implementation (branchless decimal parse/format).
+ * @brief High-performance Discord snowflake implementation (SWAR 8-byte decimal parse + 2-digit table format).
  */
 
 #include "dc_snowflake.h"
@@ -22,21 +22,72 @@ static const char DC_DIGIT_PAIRS[201] =
     "80818283848586878889"
     "90919293949596979899";
 
+#if (defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__) || defined(_WIN32)
+#define DC_SNOWFLAKE_SWAR_LE 1
+#else
+#define DC_SNOWFLAKE_SWAR_LE 0
+#endif
+
+#if DC_SNOWFLAKE_SWAR_LE
+/**
+ * @brief Parse 8 ASCII decimal digits in parallel using SWAR (formally verified in Snowflake.lean).
+ */
+static inline int dc_parse_8_digits_swar(const char* p, uint64_t* out) {
+    uint64_t chunk = 0;
+    memcpy(&chunk, p, sizeof(chunk));
+
+    /* Exact borrow/carry-free ASCII digit check: every byte in 0x30..0x39. */
+    if (((chunk & 0xF0F0F0F0F0F0F0F0ULL) != 0x3030303030303030ULL) ||
+        (((chunk + 0x0606060606060606ULL) & 0xF0F0F0F0F0F0F0F0ULL) != 0x3030303030303030ULL)) {
+        return 0;
+    }
+
+    uint64_t digits = chunk & 0x0F0F0F0F0F0F0F0FULL;
+    uint64_t v = ((digits & 0x00FF00FF00FF00FFULL) * 10ULL) +
+                 ((digits >> 8) & 0x00FF00FF00FF00FFULL);
+    v = ((v & 0x0000FFFF0000FFFFULL) * 100ULL) +
+        ((v >> 16) & 0x0000FFFF0000FFFFULL);
+    v = ((v & 0x00000000FFFFFFFFULL) * 10000ULL) + (v >> 32);
+    *out = v;
+    return 1;
+}
+#endif
+
 dc_status_t dc_snowflake_from_buffer(const char* data, size_t len, dc_snowflake_t* snowflake) {
     if (!data || !snowflake) return DC_ERROR_NULL_POINTER;
     if (len == 0) return DC_ERROR_PARSE_ERROR;
 
-    /* Fast path: up to 19 digits cannot overflow uint64_t (max 9999999999999999999). */
     uint64_t value = 0;
-    size_t fast_len = len <= 19u ? len : 19u;
-    for (size_t i = 0; i < fast_len; i++) {
+    size_t i = 0;
+
+#if DC_SNOWFLAKE_SWAR_LE
+    /* Most Discord snowflakes are 17-19 digits: parse 16 digits in 2 SWAR steps (~10 cycles total). */
+    if (len >= 16u) {
+        uint64_t hi = 0;
+        uint64_t lo = 0;
+        if (!dc_parse_8_digits_swar(data, &hi) || !dc_parse_8_digits_swar(data + 8u, &lo)) {
+            return DC_ERROR_PARSE_ERROR;
+        }
+        value = hi * 100000000ULL + lo;
+        i = 16u;
+    } else if (len >= 8u) {
+        if (!dc_parse_8_digits_swar(data, &value)) {
+            return DC_ERROR_PARSE_ERROR;
+        }
+        i = 8u;
+    }
+#endif
+
+    /* Remaining digits up to 19 cannot overflow uint64_t. */
+    size_t fast_end = len <= 19u ? len : 19u;
+    for (; i < fast_end; i++) {
         unsigned char d = (unsigned char)data[i] - (unsigned char)'0';
         if (d > 9u) return DC_ERROR_PARSE_ERROR;
         value = value * 10ULL + (uint64_t)d;
     }
 
     if (len > 19u) {
-        for (size_t i = 19u; i < len; i++) {
+        for (; i < len; i++) {
             unsigned char d = (unsigned char)data[i] - (unsigned char)'0';
             if (d > 9u) return DC_ERROR_PARSE_ERROR;
             if (value > (UINT64_MAX - (uint64_t)d) / 10ULL) {

@@ -98,9 +98,9 @@ set(CMAKE_C_EXTENSIONS OFF)
 option(FISHYDS_ENABLE_SANITIZERS "Enable AddressSanitizer and UBSan" OFF)
 option(FISHYDS_ENABLE_LTO "Enable LLVM ThinLTO/LTO for optimized builds" OFF)
 option(FISHYDS_ENABLE_TESTS "Build tests" ON)
+option(FISHYDS_ENABLE_CORE_BENCHMARKS "Build zero-dependency C17 low-level benchmarks" ON)
 option(FISHYDS_ENABLE_EXAMPLES "Build examples" OFF)
 option(FISHYDS_ENABLE_BENCHMARKS "Build benchmarks" OFF)
-option(FISHYDS_USE_GLIB_ALLOC "Use GLib allocators for dc_alloc" OFF)
 option(FISHYDS_USE_LLD "Use LLVM lld linker when available" ON)
 
 include(CheckCCompilerFlag)
@@ -241,6 +241,9 @@ set(FISHYDS_SOURCES
     core/dc_alloc.c
     core/dc_arena.c
     core/dc_ring.c
+    core/dc_slab.c
+    core/dc_spsc.c
+    core/dc_runtime.c
     core/dc_log.c
     core/dc_platform.c
     core/dc_allowed_mentions.c
@@ -264,6 +267,7 @@ set(FISHYDS_SOURCES
     http/dc_http_pool.c
     http/dc_ratelimit.c
     http/dc_rest.c
+    http/dc_async_rest.c
     http/dc_http_compliance.c
     http/dc_multipart.c
 
@@ -311,8 +315,8 @@ endif()
 if(UNIX)
     target_compile_definitions(discordc PRIVATE _POSIX_C_SOURCE=200809L)
 endif()
-if(FISHYDS_USE_GLIB_ALLOC)
-    target_compile_definitions(discordc PRIVATE DC_USE_GLIB_ALLOC=1)
+if(WIN32)
+    target_compile_definitions(discordc PUBLIC _CRT_SECURE_NO_WARNINGS)
 endif()
 
 # Link dependencies
@@ -354,7 +358,19 @@ if(FISHYDS_ENABLE_TESTS)
     add_subdirectory(tests)
 endif()
 
-# Benchmarks
+# Zero-dependency C17 low-level microbenchmark suite
+if(FISHYDS_ENABLE_CORE_BENCHMARKS)
+    add_executable(bench_lowlevel_v2 benchmarks/bench_lowlevel_v2.c)
+    target_link_libraries(bench_lowlevel_v2 PRIVATE discordc)
+    target_compile_options(bench_lowlevel_v2 PRIVATE ${FISHYDS_COMPILE_FLAGS})
+    if(FISHYDS_C_COMPILER_FRONTEND STREQUAL "GNU"
+       OR (CMAKE_C_COMPILER_ID MATCHES "GNU|Clang|AppleClang|IntelLLVM"
+           AND NOT FISHYDS_C_COMPILER_FRONTEND STREQUAL "MSVC"))
+        target_compile_options(bench_lowlevel_v2 PRIVATE -O3 -DNDEBUG)
+    endif()
+endif()
+
+# Benchmarks (Google Benchmark C++ suite)
 if(FISHYDS_ENABLE_BENCHMARKS)
     enable_language(CXX)
     add_subdirectory(benchmarks)
@@ -417,11 +433,6 @@ set(FISHYDS_PACKAGE_USES_CONFIG_YYJSON OFF)
 if((DEFINED FISHYDS_YYJSON_TARGET AND FISHYDS_YYJSON_TARGET)
    OR (DEFINED FISHYDS_YYJSON_FETCHED_TARGET AND FISHYDS_YYJSON_FETCHED_TARGET))
     set(FISHYDS_PACKAGE_USES_CONFIG_YYJSON ON)
-endif()
-
-set(FISHYDS_PACKAGE_USES_PKGCONFIG_GLIB OFF)
-if(TARGET PkgConfig::GLIB)
-    set(FISHYDS_PACKAGE_USES_PKGCONFIG_GLIB ON)
 endif()
 
 set(FISHYDS_PACKAGE_USES_PKGCONFIG_ZSTD OFF)

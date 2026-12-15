@@ -62,6 +62,7 @@ static void* ext_alloc(size_t size) {
 
 static void* ext_realloc(void* ptr, size_t size) {
     ext_realloc_calls++;
+    (void)ext_realloc_calls;
     return ext_fail_allocations ? NULL : realloc(ptr, size);
 }
 

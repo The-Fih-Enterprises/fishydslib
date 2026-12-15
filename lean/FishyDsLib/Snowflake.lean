@@ -1,3 +1,5 @@
+import Std.Tactic.BVDecide
+
 namespace FishyDsLib
 
 /-- Discord epoch: 2015-01-01T00:00:00.000Z in Unix milliseconds. -/
@@ -113,5 +115,40 @@ theorem composeSnowflake_injective (a b : SnowflakeParts)
   rw [extractProcessId_compose, extractProcessId_compose] at hp
   rw [extractIncrement_compose, extractIncrement_compose] at hi
   exact ⟨ht, hw, hp, hi⟩
+
+/-- Exact 64-bit SWAR 8-byte ASCII digit validator matching `dc_parse_8_digits_swar`. -/
+def swarIs8Digits (chunk : UInt64) : Bool :=
+  ((chunk &&& (0xF0F0F0F0F0F0F0F0 : UInt64)) == (0x3030303030303030 : UInt64)) &&
+  (((chunk + (0x0606060606060606 : UInt64)) &&& (0xF0F0F0F0F0F0F0F0 : UInt64)) == (0x3030303030303030 : UInt64))
+
+/-- Exact 64-bit SWAR 8-byte decimal decoder matching `dc_parse_8_digits_swar`. -/
+def swarDecode8Digits (chunk : UInt64) : UInt64 :=
+  let digits : UInt64 := chunk &&& (0x0F0F0F0F0F0F0F0F : UInt64)
+  let v1 : UInt64 := ((digits &&& (0x00FF00FF00FF00FF : UInt64)) * (10 : UInt64)) +
+                     ((digits >>> 8) &&& (0x00FF00FF00FF00FF : UInt64))
+  let v2 : UInt64 := ((v1 &&& (0x0000FFFF0000FFFF : UInt64)) * (100 : UInt64)) +
+                     ((v1 >>> 16) &&& (0x0000FFFF0000FFFF : UInt64))
+  ((v2 &&& (0x00000000FFFFFFFF : UInt64)) * (10000 : UInt64)) + (v2 >>> 32)
+
+/-- Formal correctness proof of the 64-bit SWAR 8-byte ASCII digit check & decimal decoder
+    against byte-by-byte positional base-10 arithmetic (mechanically proved via `bv_decide`). -/
+theorem swar8Digits_exact (b0 b1 b2 b3 b4 b5 b6 b7 : UInt8) :
+    let chunk : UInt64 :=
+      b0.toUInt64 ||| (b1.toUInt64 <<< 8) ||| (b2.toUInt64 <<< 16) ||| (b3.toUInt64 <<< 24) |||
+      (b4.toUInt64 <<< 32) ||| (b5.toUInt64 <<< 40) ||| (b6.toUInt64 <<< 48) ||| (b7.toUInt64 <<< 56)
+    let allAsciiDigits : Bool :=
+      (48 ≤ b0 && b0 ≤ 57) && (48 ≤ b1 && b1 ≤ 57) &&
+      (48 ≤ b2 && b2 ≤ 57) && (48 ≤ b3 && b3 ≤ 57) &&
+      (48 ≤ b4 && b4 ≤ 57) && (48 ≤ b5 && b5 ≤ 57) &&
+      (48 ≤ b6 && b6 ≤ 57) && (48 ≤ b7 && b7 ≤ 57)
+    swarIs8Digits chunk = allAsciiDigits ∧
+    (allAsciiDigits = true →
+      swarDecode8Digits chunk =
+        (b0 - 48).toUInt64 * (10000000 : UInt64) + (b1 - 48).toUInt64 * (1000000 : UInt64) +
+        (b2 - 48).toUInt64 * (100000 : UInt64)   + (b3 - 48).toUInt64 * (10000 : UInt64) +
+        (b4 - 48).toUInt64 * (1000 : UInt64)     + (b5 - 48).toUInt64 * (100 : UInt64) +
+        (b6 - 48).toUInt64 * (10 : UInt64)       + (b7 - 48).toUInt64) := by
+  unfold swarIs8Digits swarDecode8Digits
+  bv_decide
 
 end FishyDsLib

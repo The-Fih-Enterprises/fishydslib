@@ -7,13 +7,19 @@
 #include "core/dc_slice.h"
 #include "core/dc_arena.h"
 #include "core/dc_ring.h"
+#include "core/dc_slab.h"
+#include "core/dc_spsc.h"
+#include "core/dc_runtime.h"
+#include "core/dc_platform.h"
 #include "core/dc_snowflake.h"
 #include "json/dc_json.h"
 #include "http/dc_ratelimit.h"
 #include "http/dc_http_pool.h"
+#include "http/dc_async_rest.h"
 #include "gw/dc_gateway.h"
 #include "gw/dc_gateway_fsm.h"
 #include "gw/dc_shard_manager.h"
+#include <stdatomic.h>
 #include <string.h>
 
 static int test_slice_and_arena(void) {
@@ -62,6 +68,23 @@ static int test_slice_and_arena(void) {
     dc_arena_reset(&arena);
     TEST_ASSERT_EQ(0u, dc_arena_bytes_used(&arena), "arena used after reset");
     dc_arena_free(&arena);
+
+    /* O(1) Slab Pool with double-free protection */
+    dc_slab_t slab;
+    TEST_ASSERT_EQ(DC_OK, dc_slab_init(&slab, 48u, 32u), "slab init");
+    TEST_ASSERT_EQ(32u, dc_slab_capacity(&slab), "slab capacity");
+    TEST_ASSERT_EQ(32u, dc_slab_available(&slab), "slab available");
+    void* s1 = dc_slab_alloc(&slab);
+    void* s2 = dc_slab_alloc(&slab);
+    TEST_ASSERT_NOT_NULL(s1, "slab alloc 1");
+    TEST_ASSERT_NOT_NULL(s2, "slab alloc 2");
+    TEST_ASSERT(dc_slab_contains(&slab, s1), "slab contains s1");
+    TEST_ASSERT_EQ(2u, dc_slab_used(&slab), "slab used == 2");
+    TEST_ASSERT_EQ(DC_OK, dc_slab_release(&slab, s1), "slab release s1");
+    TEST_ASSERT_EQ(DC_ERROR_INVALID_STATE, dc_slab_release(&slab, s1), "slab double-free rejected");
+    dc_slab_reset(&slab);
+    TEST_ASSERT_EQ(0u, dc_slab_used(&slab), "slab reset empties");
+    dc_slab_free(&slab);
 
     TEST_SUITE_END("Low-Level Slice & Arena Tests");
 }
@@ -258,11 +281,172 @@ static int test_ratelimit_pool_gw_fsm_and_shards(void) {
     TEST_SUITE_END("Low-Level RateLimit, HTTP Pool, Gateway FSM & Shard Manager Tests");
 }
 
+typedef struct {
+    dc_spsc_t* q;
+    uint32_t count;
+} spsc_prod_ctx_t;
+
+static void spsc_producer_thread(void* arg) {
+    spsc_prod_ctx_t* ctx = (spsc_prod_ctx_t*)arg;
+    for (uint32_t i = 0; i < ctx->count; i++) {
+        while (!dc_spsc_try_push(ctx->q, (uintptr_t)(i + 1u))) {
+            /* spin until consumer drains */
+        }
+    }
+}
+
+typedef struct {
+    uint64_t expected_seq;
+    _Atomic uint64_t errors;
+    _Atomic uint64_t count;
+} guild_fifo_state_t;
+
+typedef struct {
+    guild_fifo_state_t* guild;
+    uint64_t seq;
+} guild_fifo_task_t;
+
+static void guild_fifo_worker_fn(void* arg, dc_arena_t* worker_arena, uint32_t worker_id) {
+    (void)worker_id;
+    guild_fifo_task_t* t = (guild_fifo_task_t*)arg;
+    /* Exercise worker-local reusable bump arena */
+    void* scratch = dc_arena_alloc(worker_arena, 128u);
+    if (!scratch) {
+        atomic_fetch_add_explicit(&t->guild->errors, 1ULL, memory_order_relaxed);
+    }
+    if (t->guild->expected_seq != t->seq) {
+        atomic_fetch_add_explicit(&t->guild->errors, 1ULL, memory_order_relaxed);
+    }
+    t->guild->expected_seq = t->seq + 1ULL;
+    atomic_fetch_add_explicit(&t->guild->count, 1ULL, memory_order_release);
+}
+
+static dc_status_t future_compute_fn(void* arg, dc_arena_t* worker_arena,
+                                     uint32_t worker_id, uintptr_t* out_value) {
+    (void)worker_arena;
+    (void)worker_id;
+    uintptr_t input = (uintptr_t)arg;
+    *out_value = input * 2u + 7u;
+    return DC_OK;
+}
+
+static int test_spsc_runtime_and_async_rest(void) {
+    TEST_SUITE_BEGIN("Multi-Core SPSC, Runtime & Async REST Tests");
+
+    /* 1. Lock-free SPSC basic & multi-threaded 200k FIFO stress */
+    dc_spsc_t q;
+    TEST_ASSERT_EQ(DC_OK, dc_spsc_init(&q, 1024u), "spsc init");
+    TEST_ASSERT_EQ(1024u, dc_spsc_capacity(&q), "spsc capacity == 1024");
+    TEST_ASSERT_EQ(1, dc_spsc_is_empty(&q), "spsc starts empty");
+    TEST_ASSERT_EQ(0, dc_spsc_is_full(&q), "spsc starts not full");
+
+    const uint32_t total_items = 200000u;
+    spsc_prod_ctx_t pctx = { &q, total_items };
+    dc_platform_thread_t prod_thr;
+    TEST_ASSERT_EQ(1, dc_platform_thread_create(&prod_thr, spsc_producer_thread, &pctx), "spawn spsc producer");
+
+    int fifo_ok = 1;
+    for (uint32_t i = 0; i < total_items; i++) {
+        uintptr_t val = 0;
+        while (!dc_spsc_try_pop(&q, &val)) {
+            /* spin until producer pushes */
+        }
+        if (val != (uintptr_t)(i + 1u)) {
+            fifo_ok = 0;
+            break;
+        }
+    }
+    TEST_ASSERT_EQ(1, dc_platform_thread_join(prod_thr), "join spsc producer");
+    TEST_ASSERT(fifo_ok, "200k cross-thread SPSC FIFO exact");
+    TEST_ASSERT_EQ(0u, dc_spsc_len(&q), "spsc empty after drain");
+    dc_spsc_free(&q);
+
+    /* 2. Multi-core runtime: per-guild FIFO across all hardware cores + futures */
+    uint32_t hw = dc_runtime_hardware_cores();
+    TEST_ASSERT(hw >= 1u, "hardware cores >= 1");
+
+    dc_runtime_config_t rcfg;
+    memset(&rcfg, 0, sizeof(rcfg));
+    rcfg.worker_count = 0u; /* Auto hardware cores */
+    dc_runtime_t* rt = NULL;
+    TEST_ASSERT_EQ(DC_OK, dc_runtime_create(&rcfg, &rt), "runtime create");
+    TEST_ASSERT_EQ(hw, dc_runtime_worker_count(rt), "worker count matches hardware cores");
+
+    enum { NUM_GUILDS = 32, MSGS_PER_GUILD = 128 };
+    static guild_fifo_state_t guilds[NUM_GUILDS];
+    static guild_fifo_task_t tasks[NUM_GUILDS * MSGS_PER_GUILD];
+    memset(guilds, 0, sizeof(guilds));
+    for (uint32_t s = 0; s < MSGS_PER_GUILD; s++) {
+        for (uint32_t g = 0; g < NUM_GUILDS; g++) {
+            size_t idx = (size_t)s * NUM_GUILDS + g;
+            tasks[idx].guild = &guilds[g];
+            tasks[idx].seq = (uint64_t)s;
+            uint64_t guild_snowflake = 100000000000000000ULL + (uint64_t)g * 4096ULL;
+            TEST_ASSERT_EQ(DC_OK, dc_runtime_submit_sharded(rt, guild_snowflake,
+                                                            guild_fifo_worker_fn, &tasks[idx]),
+                           "submit sharded guild task");
+        }
+    }
+    TEST_ASSERT_EQ(DC_OK, dc_runtime_drain(rt), "runtime drain");
+
+    for (uint32_t g = 0; g < NUM_GUILDS; g++) {
+        TEST_ASSERT_EQ(0ULL, atomic_load(&guilds[g].errors), "guild strict FIFO had 0 out-of-order errors");
+        TEST_ASSERT_EQ((uint64_t)MSGS_PER_GUILD, atomic_load(&guilds[g].count), "guild processed all messages");
+    }
+
+    /* Future submit + wait + result */
+    dc_future_t* fut = NULL;
+    TEST_ASSERT_EQ(DC_OK, dc_runtime_submit_future(rt, 42ULL, future_compute_fn, (void*)(uintptr_t)21u, &fut),
+                   "submit future");
+    TEST_ASSERT_EQ(DC_OK, dc_future_wait(fut, 5000u), "future wait");
+    TEST_ASSERT_EQ(1, dc_future_is_ready(fut), "future ready");
+    dc_status_t f_st = DC_ERROR_UNKNOWN;
+    uintptr_t f_val = 0;
+    TEST_ASSERT_EQ(DC_OK, dc_future_result(fut, &f_st, &f_val), "future result");
+    TEST_ASSERT_EQ(DC_OK, f_st, "future task status OK");
+    TEST_ASSERT_EQ((uintptr_t)49u, f_val, "future task computed 21*2+7 == 49");
+    dc_future_free(fut);
+
+    dc_runtime_stats_t rstats;
+    TEST_ASSERT_EQ(DC_OK, dc_runtime_stats(rt, &rstats), "runtime stats");
+    TEST_ASSERT_EQ((uint64_t)(NUM_GUILDS * MSGS_PER_GUILD + 1u), rstats.completed_tasks, "stats completed count");
+    TEST_ASSERT_EQ(0ULL, rstats.in_flight_tasks, "stats 0 in flight");
+
+    /* 3. Shard manager multi-core runtime attachment */
+    dc_shard_manager_config_t scfg;
+    memset(&scfg, 0, sizeof(scfg));
+    scfg.token = "test.token.value";
+    scfg.intents = DC_INTENT_GUILDS;
+    scfg.shard_count = 2u;
+    dc_shard_manager_t* mgr = NULL;
+    TEST_ASSERT_EQ(DC_OK, dc_shard_manager_create(&scfg, &mgr), "shard manager for runtime");
+    TEST_ASSERT_EQ(DC_OK, dc_shard_manager_set_runtime(mgr, rt), "attach runtime to shard manager");
+    TEST_ASSERT_EQ(DC_OK, dc_shard_manager_set_runtime(mgr, NULL), "detach runtime from shard manager");
+    dc_shard_manager_free(mgr);
+
+    /* 4. Async REST background reactor lifecycle (network-free) */
+    dc_async_rest_config_t acfg;
+    memset(&acfg, 0, sizeof(acfg));
+    acfg.token = "test.token.value";
+    acfg.auth_type = DC_HTTP_AUTH_BOT;
+    acfg.enable_http2 = 1;
+    acfg.callback_runtime = rt;
+    dc_async_rest_t* async_rest = NULL;
+    TEST_ASSERT_EQ(DC_OK, dc_async_rest_create(&acfg, &async_rest), "async rest create");
+    TEST_ASSERT_EQ(0u, dc_async_rest_pending(async_rest), "async rest starts with 0 pending");
+    TEST_ASSERT_EQ(DC_ERROR_NOT_FOUND, dc_async_rest_cancel(async_rest, 99999ULL), "cancel unknown async rest id");
+    dc_async_rest_free(async_rest);
+
+    dc_runtime_free(rt);
+    TEST_SUITE_END("Multi-Core SPSC, Runtime & Async REST Tests");
+}
+
 int main(void) {
     int failures = 0;
     failures += test_slice_and_arena();
     failures += test_ring_buffer();
     failures += test_snowflake_and_arena_json();
     failures += test_ratelimit_pool_gw_fsm_and_shards();
+    failures += test_spsc_runtime_and_async_rest();
     return failures == 0 ? 0 : 1;
 }
