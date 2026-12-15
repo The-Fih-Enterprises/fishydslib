@@ -217,3 +217,13 @@ if(FISHYDS_ZSTD_FOUND)
 else()
     message(STATUS "fishydslib: zstd not found; building without zstd-stream support")
 endif()
+
+# On Windows, libwebsockets+OpenSSL needs the Windows System Root Store loaded into SSL_CTX
+if(WIN32)
+    find_package(OpenSSL QUIET)
+    if(OpenSSL_FOUND)
+        list(APPEND FISHYDS_DEP_LINK_LIBS OpenSSL::SSL OpenSSL::Crypto crypt32)
+        list(APPEND FISHYDS_DEP_COMPILE_DEFINITIONS DC_HAS_OPENSSL=1)
+        message(STATUS "fishydslib: OpenSSL + Windows Root CA store integration enabled")
+    endif()
+endif()

@@ -220,6 +220,13 @@ dc_status_t dc_gateway_client_get_state(const dc_gateway_client_t* client,
                                          dc_gateway_state_t* state);
 
 /**
+ * @brief Get last measured Gateway WebSocket Heartbeat round-trip latency in milliseconds.
+ * @param client Gateway client
+ * @return Last heartbeat ACK RTT in milliseconds (0 before first ACK)
+ */
+uint32_t dc_gateway_client_latency_ms(const dc_gateway_client_t* client);
+
+/**
  * @brief Send presence update
  * @param client Gateway client
  * @param status Status string ("online", "idle", "dnd", "invisible")

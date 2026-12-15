@@ -387,6 +387,7 @@ foreach(_fishyds_header_dir core json http gw model client)
         FILES_MATCHING PATTERN "*.h"
     )
 endforeach()
+install(FILES fishydslib.h DESTINATION "include/fishydslib")
 
 # Export configuration
 install(EXPORT fishydslibTargets

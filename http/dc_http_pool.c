@@ -269,6 +269,9 @@ dc_status_t dc_http_pool_submit(dc_http_pool_t* pool,
 
     CURL* easy = slot->easy;
     (void)curl_easy_setopt(easy, CURLOPT_SHARE, pool->share);
+#if defined(_WIN32) && defined(CURLSSLOPT_NATIVE_CA)
+    (void)curl_easy_setopt(easy, CURLOPT_SSL_OPTIONS, (long)CURLSSLOPT_NATIVE_CA);
+#endif
     (void)curl_easy_setopt(easy, CURLOPT_URL, dc_string_cstr(&slot->url));
     (void)curl_easy_setopt(easy, CURLOPT_PRIVATE, slot);
     (void)curl_easy_setopt(easy, CURLOPT_WRITEFUNCTION, dc_pool_write_cb);

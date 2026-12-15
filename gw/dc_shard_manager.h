@@ -59,6 +59,11 @@ dc_gateway_client_t* dc_shard_manager_get(dc_shard_manager_t* manager, uint32_t 
  */
 dc_status_t dc_shard_manager_set_runtime(dc_shard_manager_t* manager, dc_runtime_t* runtime);
 
+/**
+ * @brief Query the last measured Gateway WebSocket Heartbeat RTT (ms) for a shard.
+ */
+uint32_t dc_shard_manager_latency_ms(const dc_shard_manager_t* manager, uint32_t shard_id);
+
 #ifdef __cplusplus
 }
 #endif

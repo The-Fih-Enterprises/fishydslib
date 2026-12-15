@@ -116,7 +116,7 @@ dc_status_t dc_shard_manager_create(const dc_shard_manager_config_t* config,
 
     const char* gw_url = (config->gateway_url && config->gateway_url[0] != '\0')
                              ? config->gateway_url
-                             : "wss://gateway.discord.gg";
+                             : "wss://gateway.discord.gg/";
     dc_status_t st = dc_string_init_from_cstr(&mgr->gateway_url, gw_url);
     if (st != DC_OK) {
         dc_free(mgr);
@@ -212,16 +212,26 @@ dc_status_t dc_shard_manager_process(dc_shard_manager_t* manager, uint32_t timeo
         for (uint32_t i = manager->bucket_cursor; i < batch_end; i++) {
             dc_status_t st = dc_gateway_client_connect(
                 manager->shards[i].client, dc_string_cstr(&manager->gateway_url));
-            if (st != DC_OK) return st;
+            if (st != DC_OK) {
+                manager->next_bucket_start_ms = now_ms + DC_SHARD_IDENTIFY_BUCKET_MS;
+                return st;
+            }
             manager->shards[i].connect_started = 1;
         }
         manager->bucket_cursor = batch_end;
         manager->next_bucket_start_ms = now_ms + DC_SHARD_IDENTIFY_BUCKET_MS;
     }
 
-    uint32_t per_shard_timeout = (manager->shard_count > 0 && timeout_ms > 0)
-                                     ? (timeout_ms / manager->shard_count)
-                                     : 0u;
+    uint32_t started = 0u;
+    for (uint32_t i = 0; i < manager->shard_count; i++) {
+        if (manager->shards[i].connect_started) started++;
+    }
+    if (started == 0u) {
+        if (timeout_ms > 0u) dc_platform_sleep_ms(timeout_ms);
+        return DC_OK;
+    }
+
+    uint32_t per_shard_timeout = (timeout_ms > 0u) ? (timeout_ms / started) : 0u;
     for (uint32_t i = 0; i < manager->shard_count; i++) {
         if (manager->shards[i].connect_started) {
             dc_status_t st = dc_gateway_client_process(manager->shards[i].client, per_shard_timeout);
@@ -244,4 +254,9 @@ dc_status_t dc_shard_manager_set_runtime(dc_shard_manager_t* manager, dc_runtime
     if (!manager) return DC_ERROR_NULL_POINTER;
     manager->runtime = runtime;
     return DC_OK;
+}
+
+uint32_t dc_shard_manager_latency_ms(const dc_shard_manager_t* manager, uint32_t shard_id) {
+    if (!manager || shard_id >= manager->shard_count) return 0u;
+    return dc_gateway_client_latency_ms(manager->shards[shard_id].client);
 }

@@ -13,6 +13,7 @@
 #include "json/dc_json.h"
 #include <libwebsockets.h>
 #include <yyjson.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <stdbool.h>
 #include <string.h>
@@ -20,6 +21,15 @@
 #include <zlib.h>
 #if defined(DC_HAS_ZSTD)
 #include <zstd.h>
+#endif
+#if defined(_WIN32) && defined(DC_HAS_OPENSSL)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <wincrypt.h>
+#include <openssl/ssl.h>
+#include <openssl/x509.h>
 #endif
 
 #define DC_GATEWAY_API_VERSION 10
@@ -76,6 +86,7 @@ struct dc_gateway_client {
     uint64_t next_heartbeat_ms;
     uint64_t last_heartbeat_sent_ms;
     uint64_t last_heartbeat_ack_ms;
+    uint32_t last_heartbeat_rtt_ms;
 
     int reconnect_requested;
     int manual_disconnect;
@@ -627,10 +638,27 @@ static dc_status_t dc_gateway_build_url(dc_gateway_client_t* client, const char*
     }
 
     dc_string_t tmp;
-    st = dc_string_init_from_cstr(&tmp, base);
+    st = dc_string_init(&tmp);
     if (st != DC_OK) return st;
 
-    int has_q = strchr(base, '?') != NULL;
+    const char* after_scheme = base + 6; /* past "wss://" */
+    const char* first_slash = strchr(after_scheme, '/');
+    const char* first_q = strchr(after_scheme, '?');
+    if (!first_slash || (first_q && first_q < first_slash)) {
+        /* Guarantee a '/' path separator after host[:port] so URI parsers split host from query */
+        size_t host_part_len = first_q ? (size_t)(first_q - base) : strlen(base);
+        st = dc_string_append_buffer(&tmp, base, host_part_len);
+        if (st == DC_OK) st = dc_string_append_cstr(&tmp, "/");
+        if (st == DC_OK && first_q) st = dc_string_append_cstr(&tmp, first_q);
+    } else {
+        st = dc_string_append_cstr(&tmp, base);
+    }
+    if (st != DC_OK) {
+        dc_string_free(&tmp);
+        return st;
+    }
+
+    int has_q = (first_q != NULL);
     if (!dc_gateway_url_has_param(base, "v")) {
         st = dc_string_append_cstr(&tmp, has_q ? "&" : "?");
         if (st != DC_OK) {
@@ -790,10 +818,15 @@ static dc_status_t dc_gateway_handle_payload(dc_gateway_client_t* client, const 
             dc_string_free(&payload);
             break;
         }
-        case DC_GATEWAY_OP_HEARTBEAT_ACK:
+        case DC_GATEWAY_OP_HEARTBEAT_ACK: {
+            uint64_t now = dc_gateway_now_ms();
             dc_gw_fsm_on_heartbeat_ack(&client->fsm);
-            client->last_heartbeat_ack_ms = dc_gateway_now_ms();
+            client->last_heartbeat_ack_ms = now;
+            if (client->last_heartbeat_sent_ms > 0 && now >= client->last_heartbeat_sent_ms) {
+                client->last_heartbeat_rtt_ms = (uint32_t)(now - client->last_heartbeat_sent_ms);
+            }
             break;
+        }
         case DC_GATEWAY_OP_RECONNECT:
             (void)dc_gw_fsm_on_reconnect(&client->fsm);
             dc_gateway_schedule_reconnect(client);
@@ -918,9 +951,36 @@ static dc_status_t dc_gateway_zstd_decompress(dc_gateway_client_t* client,
 }
 #endif
 
+#if defined(_WIN32) && defined(DC_HAS_OPENSSL)
+static void dc_gateway_load_windows_root_cas(SSL_CTX* ssl_ctx) {
+    if (!ssl_ctx) return;
+    X509_STORE* store = SSL_CTX_get_cert_store(ssl_ctx);
+    if (!store) return;
+    HCERTSTORE hstore = CertOpenSystemStoreA((HCRYPTPROV_LEGACY)0, "ROOT");
+    if (!hstore) return;
+    PCCERT_CONTEXT ctx = NULL;
+    while ((ctx = CertEnumCertificatesInStore(hstore, ctx)) != NULL) {
+        const unsigned char* der = (const unsigned char*)ctx->pbCertEncoded;
+        X509* x509 = d2i_X509(NULL, &der, (long)ctx->cbCertEncoded);
+        if (x509) {
+            (void)X509_STORE_add_cert(store, x509);
+            X509_free(x509);
+        }
+    }
+    CertCloseStore(hstore, 0);
+}
+#endif
+
 static int dc_gateway_lws_callback(struct lws* wsi, enum lws_callback_reasons reason,
                                    void* user, void* in, size_t len) {
+#if defined(_WIN32) && defined(DC_HAS_OPENSSL)
+    if (reason == LWS_CALLBACK_OPENSSL_LOAD_EXTRA_CLIENT_VERIFY_CERTS) {
+        dc_gateway_load_windows_root_cas((SSL_CTX*)user);
+        return 0;
+    }
+#else
     (void)user;
+#endif
     if (!wsi) return 0;
     dc_gateway_client_t* client = (dc_gateway_client_t*)lws_wsi_user(wsi);
     if (!client) return 0;
@@ -1044,6 +1104,9 @@ static int dc_gateway_lws_callback(struct lws* wsi, enum lws_callback_reasons re
             break;
         }
         case LWS_CALLBACK_CLIENT_CONNECTION_ERROR:
+            if (in && len > 0) {
+                fprintf(stderr, "[gateway] connection error: %.*s\n", (int)len, (const char*)in);
+            }
             client->last_error = DC_ERROR_WEBSOCKET;
             dc_gateway_set_state(client, DC_GATEWAY_DISCONNECTED);
             client->wsi = NULL;
@@ -1053,8 +1116,12 @@ static int dc_gateway_lws_callback(struct lws* wsi, enum lws_callback_reasons re
                 client->manual_disconnect = 0;
             }
             break;
-        case LWS_CALLBACK_CLIENT_CLOSED:
-            dc_gateway_handle_close(client, dc_gateway_get_close_code(wsi));
+        case LWS_CALLBACK_CLIENT_CLOSED: {
+            int close_code = dc_gateway_get_close_code(wsi);
+            if (close_code != 0 && close_code != 1000) {
+                fprintf(stderr, "[gateway] closed with code %d\n", close_code);
+            }
+            dc_gateway_handle_close(client, close_code);
             dc_gateway_set_state(client, DC_GATEWAY_DISCONNECTED);
             client->wsi = NULL;
             if (!client->manual_disconnect) {
@@ -1063,6 +1130,7 @@ static int dc_gateway_lws_callback(struct lws* wsi, enum lws_callback_reasons re
                 client->manual_disconnect = 0;
             }
             break;
+        }
         default:
             break;
     }
@@ -1081,6 +1149,7 @@ static struct lws_protocols dc_gateway_protocols[] = {
 
 static dc_status_t dc_gateway_context_ensure(dc_gateway_client_t* client) {
     if (client->context) return DC_OK;
+    lws_set_log_level(LLL_ERR, NULL);
     struct lws_context_creation_info info;
     memset(&info, 0, sizeof(info));
     info.port = CONTEXT_PORT_NO_LISTEN;
@@ -1103,17 +1172,31 @@ static dc_status_t dc_gateway_connect_url(dc_gateway_client_t* client, const cha
     if (lws_parse_uri(client->connect_url.data, &proto, &address, &port, &path)) {
         return DC_ERROR_INVALID_PARAM;
     }
+    if (port <= 0) {
+        port = (strcmp(proto, "wss") == 0) ? 443 : 80;
+    }
+
+    char path_buf[512];
+    if (!path || path[0] == '\0') {
+        path_buf[0] = '/';
+        path_buf[1] = '\0';
+    } else if (path[0] == '/') {
+        (void)snprintf(path_buf, sizeof(path_buf), "%s", path);
+    } else {
+        (void)snprintf(path_buf, sizeof(path_buf), "/%s", path);
+    }
 
     struct lws_client_connect_info info;
     memset(&info, 0, sizeof(info));
     info.context = client->context;
     info.address = address;
     info.port = port;
-    info.path = path;
+    info.path = path_buf;
     info.host = address;
     info.origin = address;
     info.ssl_connection = strcmp(proto, "wss") == 0 ? LCCSCF_USE_SSL : 0;
-    info.protocol = dc_gateway_protocols[0].name;
+    info.protocol = NULL;
+    info.local_protocol_name = dc_gateway_protocols[0].name;
     info.pwsi = &client->wsi;
     info.userdata = client;
 
@@ -1419,6 +1502,10 @@ dc_status_t dc_gateway_client_get_state(const dc_gateway_client_t* client, dc_ga
     if (!client || !state) return DC_ERROR_NULL_POINTER;
     *state = client->state;
     return DC_OK;
+}
+
+uint32_t dc_gateway_client_latency_ms(const dc_gateway_client_t* client) {
+    return client ? client->last_heartbeat_rtt_ms : 0u;
 }
 
 dc_status_t dc_gateway_client_update_presence(dc_gateway_client_t* client, const char* status,
